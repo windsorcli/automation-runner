@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from automation_runner import topics, triggers
+from automation_runner.connection import PublishError
 from automation_runner.triggers import Handler, RegistrationError, Subscription
 
 
@@ -44,9 +45,13 @@ async def publish(topic: str, payload: Any, *, retain: bool = False) -> bool:
     """Publish a message at QoS 1.
 
     The runtime sends `bytes` and `str` as they are, and other values as JSON.
-    Returns False when the runtime refuses or drops the message.
+    Returns False when a publish rule refuses or drops the message. Raises
+    `PublishError` when the runtime cannot deliver it to the broker.
     """
     publisher = triggers.current.publisher
     if publisher is None:
         raise RuntimeError("publish() needs a running routine with an MQTT connection")
     return await publisher(topic, payload, retain)
+
+
+__all__ = ["Message", "PublishError", "on", "publish"]

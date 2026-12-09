@@ -29,6 +29,10 @@ _STABLE_SECONDS = 60.0
 logger = logging.getLogger("runtime")
 
 
+class PublishError(Exception):
+    """The runtime could not deliver a message to the broker."""
+
+
 class RateLimiter:
     """A token bucket."""
 
@@ -148,7 +152,11 @@ class Connection:
         status.on_change = self._status_dirty.set
 
     async def publish(self, topic: str, payload: Any, retain: bool) -> bool:
-        """Apply the publish rules, then send at QoS 1."""
+        """Apply the publish rules, then send at QoS 1.
+
+        Returns False when a rule refuses the message. Raises `PublishError` when the
+        connection is missing or lost, the wait times out, or the broker refuses.
+        """
         own = topics.covers(self.root, topic)
         if not topics.is_valid_topic(topic) or not (
             own or any(topics.covers(granted, topic) for granted in self.access.publish)
@@ -165,11 +173,18 @@ class Connection:
             logger.error("message dropped: over the publish rate limit, topic %r", topic)
             self.status.failed("RateLimited")
             return False
-        async with asyncio.timeout(_CONNECT_WAIT_SECONDS):
-            await self.connected.wait()
-        if self._client is None:
-            raise aiomqtt.MqttError("not connected")
-        await self._client.publish(topic, data, qos=1, retain=retain)
+        try:
+            async with asyncio.timeout(_CONNECT_WAIT_SECONDS):
+                await self.connected.wait()
+            if self._client is None:
+                raise aiomqtt.MqttError("not connected")
+            await self._client.publish(topic, data, qos=1, retain=retain)
+        except TimeoutError as error:
+            raise PublishError(
+                f"no broker connection after {_CONNECT_WAIT_SECONDS:g} seconds"
+            ) from error
+        except aiomqtt.MqttError as error:
+            raise PublishError(f"the broker connection failed: {error}") from error
         return True
 
     def ack(self, delivery: Delivery) -> None:
