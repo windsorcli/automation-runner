@@ -1,0 +1,44 @@
+[project]
+name = "automation-runner"
+version = "0.0.0"
+description = "Runtime for small routines that react to MQTT messages"
+requires-python = ">=3.13,<3.14"
+license = "MPL-2.0"
+dependencies = [
+    "aiomqtt",
+    "paho-mqtt",
+]
+
+[dependency-groups]
+dev = [
+    "mypy",
+    "pip-audit",
+    "pytest",
+    "ruff",
+]
+
+[tool.pytest.ini_options]
+addopts = "-ra --strict-markers"
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["B", "D", "E", "F", "I", "S", "UP", "W"]
+ignore = ["D203", "D212", "D213"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D", "S101"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.mypy]
+strict = true
+mypy_path = "src"
+files = ["src", "tests"]
+warn_unreachable = true

@@ -1,4 +1,4 @@
-# mqtt-automation: Claude Code context
+# automation-runner: Claude Code context
 
 ## Non-negotiable rules
 
