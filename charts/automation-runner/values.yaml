@@ -1,0 +1,19 @@
+# One item for each routine. See README.md for the keys.
+routines: []
+
+images:
+  python:
+    repository: ghcr.io/windsorcli/automation-runner-python
+    # Required. The pod pulls the image by this digest.
+    digest: ""
+
+# Time zone of cron triggers.
+timeZone: UTC
+
+# Applies to each routine pod.
+resources:
+  requests:
+    cpu: 10m
+    memory: 48Mi
+  limits:
+    memory: 128Mi

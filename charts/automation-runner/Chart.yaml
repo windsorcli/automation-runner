@@ -1,0 +1,9 @@
+apiVersion: v2
+name: automation-runner
+description: Runs each routine in its own pod, with its own MQTT credential and network policy.
+type: application
+version: 0.0.0
+appVersion: "0.0.0"
+home: https://github.com/windsorcli/automation-runner
+sources:
+  - https://github.com/windsorcli/automation-runner

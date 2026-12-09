@@ -1,0 +1,11 @@
+images:
+  python:
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+routines:
+  - name: pico-dimmer
+    connections:
+      mqtt:
+        subscribe: ["lutron2mqtt/+/+/action"]
+        publish: ["zigbee2mqtt/hall_light/set"]
+        rotation: "1"
+  - name: nightly
