@@ -248,8 +248,8 @@ class Connection:
                 async with self._new_client() as client:
                     delay = 1.0
                     await self._serve(client)
-            except FileNotFoundError:
-                logger.warning("waiting for the MQTT Secret in %s", self.config.secret_dir)
+            except FileNotFoundError as error:
+                logger.warning("waiting for the MQTT Secret: %s is missing", error.filename)
             except (aiomqtt.MqttError, OSError, ValueError) as error:
                 logger.warning("MQTT connection failed: %s", error)
             finally:
