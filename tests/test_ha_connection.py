@@ -473,8 +473,12 @@ def test_knows_which_hosts_are_private() -> None:
 
 @arun
 async def test_warns_about_an_unencrypted_token_to_a_public_host(
-    config: Config, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    config: Config,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr("automation_runner.ha_connection._CONNECT_WAIT_SECONDS", 0.05)
     directory = tmp_path / "ha"
     directory.mkdir()
     (directory / "type").write_text("home-assistant")
