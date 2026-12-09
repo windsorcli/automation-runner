@@ -40,46 +40,21 @@ jobs:
     if: >-
       github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.action != 'synchronize' &&
       github.event.pull_request.user.type != 'Bot' &&
       !contains(github.event.pull_request.labels.*.name, 'dependencies') &&
       !github.event.pull_request.draft
     outputs:
       pr_number: ${{ github.event.pull_request.number }}
-      head_sha: ${{ steps.gate.outputs.run == 'true' && github.event.pull_request.head.sha || '' }}
+      head_sha: ${{ github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-
       - name: Fetch base ref
         run: git fetch --depth=1 origin ${{ github.base_ref }}
-
-      # A push re-reviews only when it adds the first diff to a PR whose
-      # previous head had none. A diff error also reviews.
-      - name: Decide whether to review
-        id: gate
-        env:
-          ACTION: ${{ github.event.action }}
-          BASE_REF: ${{ github.base_ref }}
-          BEFORE_SHA: ${{ github.event.before }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          run=true
-          if [ "$ACTION" = synchronize ] && git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
-            git fetch --no-tags --depth=2147483647 origin "$BASE_REF"
-            before=0
-            git diff --quiet "origin/$BASE_REF...$BEFORE_SHA" || before=$?
-            if [ "$before" = 1 ]; then
-              run=false
-            elif [ "$before" = 0 ] && git diff --quiet "origin/$BASE_REF...$HEAD_SHA"; then
-              run=false
-            fi
-          fi
-          echo "run=$run" >> "$GITHUB_OUTPUT"
-
       - uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
-        if: steps.gate.outputs.run == 'true'
         continue-on-error: true
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -153,9 +128,8 @@ jobs:
             --max-turns 80
             --allowedTools "Read,Grep,Glob,Bash(git diff:*),Bash(git log:*),Write"
             --disallowedTools WebSearch,WebFetch
-
       - name: Upload review output
-        if: always() && steps.gate.outputs.run == 'true'
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: review-output
