@@ -5,6 +5,49 @@ reacts to MQTT messages and publishes commands.
 
 The repo has no release yet.
 
+## Install the chart
+
+A release publishes the chart to
+`oci://ghcr.io/windsorcli/charts/automation-runner` and the image to
+`ghcr.io/windsorcli/automation-runner-python`. The chart sets the digest of
+the image from the same release. Read the
+[chart requirements](charts/automation-runner/README.md#requirements), then
+install a version:
+
+```bash
+helm install automations oci://ghcr.io/windsorcli/charts/automation-runner \
+  --version <version> --namespace automations --values values.yaml
+```
+
+### Verify the signatures
+
+The release workflow signs the chart and the image with
+[cosign](https://docs.sigstore.dev/cosign/system_config/installation/).
+Set `VERSION` to the chart version, then verify both:
+
+```bash
+VERSION=<version>
+for artifact in charts/automation-runner automation-runner-python; do
+  cosign verify "ghcr.io/windsorcli/$artifact:$VERSION" \
+    --certificate-identity "https://github.com/windsorcli/automation-runner/.github/workflows/release.yaml@refs/tags/v$VERSION" \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com
+done
+```
+
+The image also has an SPDX SBOM for each platform and a build provenance
+attestation:
+
+```bash
+cosign verify-attestation "ghcr.io/windsorcli/automation-runner-python:$VERSION" --type spdxjson \
+  --certificate-identity "https://github.com/windsorcli/automation-runner/.github/workflows/release.yaml@refs/tags/v$VERSION" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+```
+
+```bash
+gh attestation verify "oci://ghcr.io/windsorcli/automation-runner-python:$VERSION" \
+  --repo windsorcli/automation-runner
+```
+
 ## Write a routine
 
 A routine named `hall-lights` is the file `hall-lights.py`. It can import
@@ -132,6 +175,10 @@ packaged `/usr/sbin/mosquitto` from reading the test config. Put a copy of
 the program earlier in `PATH`.
 
 Build the image with `docker build -t automation-runner-python .`.
+
+To test the release workflow, run it by hand with
+`gh workflow run release.yaml --ref <branch>`. A manual run builds, scans and
+packages, and publishes nothing.
 
 ## License
 
