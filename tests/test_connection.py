@@ -12,6 +12,7 @@ from automation_runner.config import Config
 from automation_runner.connection import (
     Connection,
     Credentials,
+    PublishError,
     RateLimiter,
     encode,
     is_duplicate,
@@ -77,6 +78,54 @@ def test_drops_messages_over_the_rate_limit(config: Config) -> None:
     assert results == [True] * 50 + [False]
     assert len(client.sent) == 50
     assert status.error == {"class": "RateLimited", "handler": None}
+
+
+class FailingClient:
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+
+    async def publish(self, topic: str, data: bytes, qos: int, retain: bool) -> None:
+        raise self.error
+
+
+def connection_with(config: Config, client: object | None, connected: bool) -> Connection:
+    assert config.mqtt
+    connection = Connection(
+        config, config.mqtt, Status("hash", "1.2.3"), lambda _: None, lambda _: None
+    )
+    connection._client = client  # type: ignore[assignment]
+    if connected:
+        connection.connected.set()
+    return connection
+
+
+def test_publish_raises_without_a_connection(
+    config: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("automation_runner.connection._CONNECT_WAIT_SECONDS", 0.01)
+    connection = connection_with(config, None, connected=False)
+    with pytest.raises(PublishError, match="no broker connection"):
+        asyncio.run(connection.publish("lights/a/set", "x", False))
+
+
+def test_publish_raises_when_the_connection_is_gone(config: Config) -> None:
+    connection = connection_with(config, None, connected=True)
+    with pytest.raises(PublishError, match="connection failed"):
+        asyncio.run(connection.publish("lights/a/set", "x", False))
+
+
+def test_publish_raises_when_the_connection_is_lost(config: Config) -> None:
+    client = FailingClient(aiomqtt.MqttError("connection lost"))
+    connection = connection_with(config, client, connected=True)
+    with pytest.raises(PublishError, match="connection lost"):
+        asyncio.run(connection.publish("lights/a/set", "x", False))
+
+
+def test_publish_raises_when_the_broker_refuses(config: Config) -> None:
+    client = FailingClient(aiomqtt.MqttCodeError(135, "Could not publish message"))
+    connection = connection_with(config, client, connected=True)
+    with pytest.raises(PublishError, match="135"):
+        asyncio.run(connection.publish("lights/a/set", "x", False))
 
 
 def test_rate_limiter_refills() -> None:

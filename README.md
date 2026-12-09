@@ -100,11 +100,25 @@ it. Then `event.retained` is true for that message.
 
 `await mqtt.publish(topic, payload, retain=False)` sends at QoS 1. It
 sends `str` and `bytes` as they are, and other values as JSON. It returns
-`False` and logs an error when:
+`True` when the broker has the message.
+
+It returns `False` and logs an error when:
 
 - the topic is not in `publish` and not under `<namespace>-<routine>/`
 - `retain` is true outside `<namespace>-<routine>/`
 - the routine sends more than 10 messages each second, after a burst of 50
+
+It raises `mqtt.PublishError` when the runtime cannot deliver the message:
+
+- the runtime has no broker connection, and none comes within 10 seconds
+- the connection is lost while the message is in flight
+- the broker refuses the message
+
+The runtime does not queue the message or send it again. A handler that
+must not lose the command lets the error leave the handler. The runtime
+then logs the error with its stack trace and sets the status to `error`.
+A handler can instead catch `mqtt.PublishError` to try again later or to
+send a different message.
 
 ### Test a routine on your machine
 
