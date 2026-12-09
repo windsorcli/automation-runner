@@ -1,4 +1,5 @@
 {{- include "automation-runner.checkNames" . }}
+{{- if .Values.mqttUser.create }}
 {{- range .Values.routines }}
 {{- if hasKey (.connections | default dict) "mqtt" }}
 {{- $mqtt := .connections.mqtt }}
@@ -29,5 +30,6 @@ spec:
   exports:
     subscribe:
       - {{ printf "%s/status" $root | quote }}
+{{- end }}
 {{- end }}
 {{- end }}

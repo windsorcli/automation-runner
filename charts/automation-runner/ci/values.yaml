@@ -1,11 +1,15 @@
 images:
   python:
     digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+mqtt:
+  egress:
+    to:
+      - ipBlock:
+          cidr: 192.0.2.10/32
 routines:
   - name: pico-dimmer
     connections:
       mqtt:
         subscribe: ["lutron2mqtt/+/+/action"]
         publish: ["zigbee2mqtt/hall_light/set"]
-        rotation: "1"
   - name: nightly

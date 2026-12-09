@@ -81,6 +81,42 @@ tests:
                 medium: Memory
                 sizeLimit: 16Mi
 
+  - it: mounts the Secret that secretName names
+    documentIndex: 0
+    set:
+      routines:
+        - name: pico-dimmer
+          connections:
+            mqtt:
+              secretName: broker-login
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes[1].secret.secretName
+          value: broker-login
+
+  - it: rejects secretName when core names the Secret
+    set:
+      mqttUser.create: true
+      routines:
+        - name: pico-dimmer
+          connections:
+            mqtt:
+              secretName: broker-login
+    asserts:
+      - failedTemplate:
+          errorPattern: Remove connections.mqtt.secretName
+
+  - it: rejects rotation without an MQTTUser
+    set:
+      routines:
+        - name: pico-dimmer
+          connections:
+            mqtt:
+              rotation: "1"
+    asserts:
+      - failedTemplate:
+          errorPattern: Remove connections.mqtt.rotation
+
   - it: gives no credential to a routine with no mqtt connection
     documentIndex: 1
     asserts:

@@ -25,6 +25,23 @@ tests:
           path: spec.egress[1]
           value:
             to:
+              - ipBlock:
+                  cidr: 192.0.2.10/32
+            ports:
+              - port: 1883
+                protocol: TCP
+
+  - it: allows the core broker when mqttUser.create is true
+    documentIndex: 0
+    values:
+      - ../ci/core-values.yaml
+    set:
+      mqtt.egress.to: []
+    asserts:
+      - equal:
+          path: spec.egress[1]
+          value:
+            to:
               - namespaceSelector:
                   matchLabels:
                     kubernetes.io/metadata.name: system-mqtt
@@ -34,6 +51,39 @@ tests:
             ports:
               - port: 1883
                 protocol: TCP
+
+  - it: prefers mqtt.egress over the core broker
+    documentIndex: 0
+    set:
+      mqttUser.create: true
+      mqtt.egress.port: 8885
+    asserts:
+      - equal:
+          path: spec.egress[1]
+          value:
+            to:
+              - ipBlock:
+                  cidr: 192.0.2.10/32
+            ports:
+              - port: 8885
+                protocol: TCP
+
+  - it: fails when an mqtt routine has no broker destination
+    set:
+      mqtt.egress.to: []
+    asserts:
+      - failedTemplate:
+          errorPattern: Set mqtt.egress.to
+
+  - it: needs no broker destination without an mqtt routine
+    set:
+      mqtt.egress.to: []
+      routines:
+        - name: nightly
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 1
 
   - it: allows only DNS for a routine with no connection
     documentIndex: 1

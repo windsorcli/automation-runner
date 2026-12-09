@@ -9,6 +9,30 @@
       "maxItems": 32,
       "items": {"$ref": "#/definitions/routine"}
     },
+    "mqttUser": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "create": {"type": "boolean"}
+      }
+    },
+    "mqtt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "egress": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "to": {
+              "type": "array",
+              "items": {"type": "object", "minProperties": 1}
+            },
+            "port": {"type": "integer", "minimum": 1, "maximum": 65535}
+          }
+        }
+      }
+    },
     "images": {
       "type": "object",
       "additionalProperties": false,
@@ -58,7 +82,12 @@
           "maxItems": 63,
           "items": {"$ref": "#/definitions/topicFilter"}
         },
-        "rotation": {"type": "string"}
+        "rotation": {"type": "string"},
+        "secretName": {
+          "type": "string",
+          "maxLength": 253,
+          "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"
+        }
       }
     },
     "topicFilter": {
