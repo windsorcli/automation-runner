@@ -1,11 +1,17 @@
+import json
+import logging
 import os
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
 
-from automation_runner.supervisor import code_hash
+import pytest
+
+from automation_runner.status import Status
+from automation_runner.supervisor import Supervisor, code_hash
 
 SOURCE = str(Path(__file__).parent.parent / "src")
 
@@ -83,3 +89,54 @@ def test_reloads_on_a_change_and_stops_on_sigterm(tmp_path: Path) -> None:
         process.kill()
     assert lines() == ["setup-1", "teardown-1", "setup-2", "teardown-2"]
     assert not marker.exists()
+
+
+BLOCKING_ROUTINE = """
+import time
+from pathlib import Path
+
+TRACE = Path({trace!r})
+
+
+async def setup():
+    with TRACE.open("a") as file:
+        file.write("setup\\n")
+    if len(TRACE.read_text().split()) == 1:
+        time.sleep(600)
+"""
+
+
+def test_restarts_a_worker_whose_event_loop_is_blocked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    code_dir = tmp_path / "code"
+    code_dir.mkdir()
+    trace = tmp_path / "trace"
+    (code_dir / "demo.py").write_text(BLOCKING_ROUTINE.format(trace=str(trace)))
+    run_dir = tmp_path / "run"
+    for name, value in {
+        "PYTHONPATH": SOURCE,
+        "AUTOMATION_ROUTINE": "demo",
+        "AUTOMATION_CODE_DIR": str(code_dir),
+        "AUTOMATION_RUN_DIR": str(run_dir),
+    }.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv("AUTOMATION_MQTT", raising=False)
+    marker = run_dir / "ready"
+    supervisor = Supervisor(code_dir, marker, run_dir / "heartbeat", unresponsive_seconds=4)
+    thread = threading.Thread(target=supervisor.run)
+    with caplog.at_level(logging.ERROR, logger="runtime"):
+        thread.start()
+        try:
+            wait_for(lambda: trace.exists() and len(trace.read_text().split()) == 2)
+            wait_for(lambda: marker.exists())
+        finally:
+            supervisor.stop()
+            thread.join(30)
+    assert "the worker did not respond for 4 s: restarting it" in caplog.messages
+    assert not thread.is_alive()
+
+
+def test_status_holds_the_restart_cause() -> None:
+    assert json.loads(Status("abc", "1", "unresponsive").payload())["restart"] == "unresponsive"
+    assert json.loads(Status("abc", "1").payload())["restart"] is None

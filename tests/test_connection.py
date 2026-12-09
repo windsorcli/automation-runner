@@ -140,6 +140,7 @@ def test_status_holds_the_error_class_only() -> None:
     assert json.loads(status.payload()) == {
         "state": "error",
         "error": {"class": "KeyError", "handler": None},
+        "restart": None,
         "code_sha256": "abc",
         "runtime": "python",
         "version": "1.2.3",
