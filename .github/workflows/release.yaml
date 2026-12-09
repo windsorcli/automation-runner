@@ -37,6 +37,7 @@ jobs:
             echo "::error::Cannot read windsorcli/core $CORE_MINIMUM. Publish it if needed, then re-run this workflow."
             exit 1
           fi
+
       - name: Read the version
         id: version
         env:
@@ -47,16 +48,21 @@ jobs:
             exit 1
           fi
           echo "value=${TAG#v}" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
       - id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.IMAGE }}
           tags: type=raw,value=${{ steps.version.outputs.value }}
+
       # The archive holds the exact bytes that the image job pushes.
       - id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -66,12 +72,14 @@ jobs:
           build-args: VERSION=${{ steps.version.outputs.value }}
           labels: ${{ steps.meta.outputs.labels }}
           outputs: type=oci,dest=${{ runner.temp }}/release/image.tar
+
       - name: Extract each platform for the scan
         run: |
           for arch in amd64 arm64; do
             skopeo copy --override-os linux --override-arch "$arch" \
               "oci-archive:$RUNNER_TEMP/release/image.tar" "docker-archive:$RUNNER_TEMP/$arch.tar"
           done
+
       - name: Scan the amd64 image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -80,6 +88,7 @@ jobs:
           ignore-unfixed: true
           trivyignores: .trivyignore.yaml
           exit-code: '1'
+
       - name: Scan the arm64 image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -88,6 +97,7 @@ jobs:
           ignore-unfixed: true
           trivyignores: .trivyignore.yaml
           exit-code: '1'
+
       - name: Package the chart
         env:
           VERSION: ${{ steps.version.outputs.value }}
@@ -99,6 +109,7 @@ jobs:
             --destination "$RUNNER_TEMP/release"
           helm template check "$RUNNER_TEMP/release/automation-runner-$VERSION.tgz" \
             --set 'routines[0].name=check' | grep -F "image: \"$IMAGE@$DIGEST\""
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release
@@ -123,20 +134,25 @@ jobs:
         with:
           name: release
           path: release
+
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Push the scanned image
         run: |
           skopeo copy --all --preserve-digests --digestfile pushed-digest \
             oci-archive:release/image.tar "docker://$IMAGE:$VERSION"
           test "$(cat pushed-digest)" = "$DIGEST"
           echo "Image: \`$IMAGE:$VERSION@$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
+
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
       - name: Sign the image
         run: cosign sign --yes "$IMAGE@$DIGEST"
+
       - name: Generate the amd64 SBOM
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         env:
@@ -146,6 +162,7 @@ jobs:
           format: spdx-json
           output-file: sbom-amd64.spdx.json
           upload-artifact: false
+
       - name: Generate the arm64 SBOM
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         env:
@@ -155,17 +172,20 @@ jobs:
           format: spdx-json
           output-file: sbom-arm64.spdx.json
           upload-artifact: false
+
       - name: Attest the SBOMs
         run: |
           for arch in amd64 arm64; do
             cosign attest --yes --type spdxjson --predicate "sbom-$arch.spdx.json" "$IMAGE@$DIGEST"
           done
+
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ env.DIGEST }}
           push-to-registry: true
+
       - name: Verify signature and attestations
         timeout-minutes: 5
         env:
@@ -200,12 +220,15 @@ jobs:
         with:
           name: release
           path: release
+
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
       - name: Push and sign the chart
         env:
           IDENTITY: https://github.com/${{ github.workflow_ref }}

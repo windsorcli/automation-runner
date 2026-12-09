@@ -59,13 +59,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: 0.13.13
+
       - run: uv lock --check
+
       - run: uv sync --frozen
+
       - run: uv run --no-sync ruff check .
+
       - run: uv run --no-sync ruff format --check .
+
       - run: uv run --no-sync mypy
 
   test:
@@ -76,11 +82,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: 0.13.13
+
       - run: uv lock --check
+
       - run: uv sync --frozen
+
       - name: Install the broker for the broker tests
         env:
           BROKER_IMAGE: eclipse-mosquitto:2.0.23@sha256:6a332cc7a8dbe011cbc076180cbb76b37c6f0f55809682ea08e7980ef0112ad9
@@ -93,6 +103,7 @@ jobs:
             "$root/lib/ld-musl-x86_64.so.1" "$root/lib:$root/usr/lib" "$root/usr/sbin/mosquitto" \
             | sudo tee /usr/local/bin/mosquitto >/dev/null
           sudo chmod 755 /usr/local/bin/mosquitto
+
       - name: Run tests in a network namespace with only loopback
         env:
           AUTOMATION_RUNNER_NETWORK_BLOCKED: '1'
@@ -109,10 +120,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: 0.13.13
+
       - run: uv sync --frozen
+
       - name: Audit the locked dependencies
         run: |
           uv export --frozen --no-emit-project -o "$RUNNER_TEMP/requirements.txt"
@@ -126,6 +140,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
       - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         with:
           dockerfile: Dockerfile
@@ -138,13 +153,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           load: true
           push: false
           tags: automation-runner-python:scan
+
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: automation-runner-python:scan
