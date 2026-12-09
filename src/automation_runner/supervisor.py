@@ -1,5 +1,6 @@
 """The container main process: it runs the worker and reloads changed code."""
 
+import ast
 import hashlib
 import logging
 import os
@@ -22,14 +23,41 @@ _STABLE_SECONDS = 60.0
 logger = logging.getLogger("runtime")
 
 
-def code_hash(directory: Path) -> str:
-    """Hash the names and content of the code files."""
+def _imports(path: Path) -> set[str]:
+    """Return the top-level module names that a file imports."""
+    try:
+        tree = ast.parse(path.read_bytes())
+    except (SyntaxError, ValueError):
+        return set()
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update(alias.name.partition(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            names.add(node.module.partition(".")[0])
+    return names
+
+
+def code_files(directory: Path, routine: str) -> list[Path]:
+    """Return the entry file of a routine and the files it imports, directly or not."""
+    entry = directory / f"{routine}.py"
+    if not entry.is_file():
+        return []
+    found = {entry}
+    queue = [entry]
+    while queue:
+        for name in _imports(queue.pop()):
+            helper = directory / f"{name}.py"
+            if helper not in found and helper.is_file():
+                found.add(helper)
+                queue.append(helper)
+    return sorted(found)
+
+
+def code_hash(directory: Path, routine: str) -> str:
+    """Hash the names and content of the files that the routine uses."""
     digest = hashlib.sha256()
-    # A ConfigMap mount keeps its internal entries under names that start with `..`.
-    paths = sorted(directory.iterdir()) if directory.is_dir() else []
-    for path in paths:
-        if path.name.startswith("..") or not path.is_file():
-            continue
+    for path in code_files(directory, routine):
         content = path.read_bytes()
         digest.update(f"{path.name}\0{len(content)}\0".encode())
         digest.update(content)
@@ -54,14 +82,16 @@ class Supervisor:
     def __init__(
         self,
         code_dir: Path,
+        routine: str,
         marker: Path,
         heartbeat: Path,
         start: Callable[[str, str], "subprocess.Popen[bytes]"] = start_worker,
         check_seconds: float = CHECK_SECONDS,
         unresponsive_seconds: float = UNRESPONSIVE_SECONDS,
     ) -> None:
-        """Take the directory to watch, the readiness marker to clear, and the heartbeat file."""
+        """Take the code directory, the routine, the readiness marker, and the heartbeat file."""
         self.code_dir = code_dir
+        self.routine = routine
         self.marker = marker
         self.heartbeat = heartbeat
         self.start = start
@@ -102,7 +132,7 @@ class Supervisor:
         while not self.stopping:
             self.marker.unlink(missing_ok=True)
             self.heartbeat.unlink(missing_ok=True)
-            current = code_hash(self.code_dir)
+            current = code_hash(self.code_dir, self.routine)
             worker = self.start(current, cause)
             cause = ""
             started = checked = time.monotonic()
@@ -120,7 +150,7 @@ class Supervisor:
                     continue
                 if time.monotonic() - checked >= self.check_seconds:
                     checked = time.monotonic()
-                    changed = code_hash(self.code_dir) != current
+                    changed = code_hash(self.code_dir, self.routine) != current
             if unresponsive:
                 logger.error(
                     "the worker did not respond for %s s: restarting it", self.unresponsive_seconds
@@ -134,7 +164,7 @@ class Supervisor:
                 continue
             if changed or self.stopping:
                 if changed:
-                    logger.info("the code changed: restarting the worker")
+                    logger.info("the code of the routine changed: restarting the worker")
                 self._stop_worker(worker)
                 delay = 1.0
                 continue
@@ -156,7 +186,10 @@ def main() -> int:
         return 1
     logs.configure(config.routine, config.log_level)
     supervisor = Supervisor(
-        config.code_dir, configuration.ready_marker(), configuration.heartbeat_file()
+        config.code_dir,
+        config.routine,
+        configuration.ready_marker(),
+        configuration.heartbeat_file(),
     )
     signal.signal(signal.SIGTERM, supervisor.stop)
     signal.signal(signal.SIGINT, supervisor.stop)
