@@ -2,6 +2,8 @@
 
 import asyncio
 import contextlib
+import copy
+import ipaddress
 import json
 import logging
 import time
@@ -10,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import websockets
 from websockets.asyncio.client import ClientConnection
@@ -61,7 +64,7 @@ class _Compact:
         updated = self.updated if self.updated is not None else self.changed
         return State(
             self.state,
-            self.attributes,
+            copy.deepcopy(self.attributes),
             datetime.fromtimestamp(changed or 0.0, UTC),
             datetime.fromtimestamp(updated or 0.0, UTC),
         )
@@ -115,6 +118,15 @@ class Secret:
             if base.startswith(plain):
                 return f"{socket}{base.removeprefix(plain)}/api/websocket"
         raise ValueError("the Secret url must start with http:// or https://")
+
+
+def _is_private_host(url: str) -> bool:
+    host = urlsplit(url).hostname or ""
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return "." not in host or host.endswith((".svc", ".cluster.local", ".local", ".internal"))
+    return address.is_private or address.is_loopback
 
 
 class AuthenticationError(Exception):
@@ -286,6 +298,10 @@ class HomeAssistantConnection:
 
     async def _session(self) -> None:
         secret = Secret.read(self.config.home_assistant_secret_dir)
+        if secret.websocket_url.startswith("ws://") and not _is_private_host(secret.url):
+            logger.warning(
+                "the Home Assistant url is http:// to a public host; the token is not encrypted"
+            )
         async with websockets.connect(
             secret.websocket_url, open_timeout=_CONNECT_WAIT_SECONDS, max_size=16 * 2**20
         ) as socket:

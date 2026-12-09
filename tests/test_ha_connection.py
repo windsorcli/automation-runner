@@ -445,3 +445,44 @@ async def test_the_worker_is_ready_and_a_routine_calls_a_service(
     worker.stop()
     async with asyncio.timeout(5):
         await task
+
+
+def test_a_state_does_not_share_attributes_with_the_cache() -> None:
+    from automation_runner.ha_connection import _apply_change, _from_wire
+
+    compact = _from_wire({"s": "on", "a": {"nested": {"x": 1}}, "lc": 1.0})
+    held = compact.expand()
+    held.attributes["nested"]["x"] = 2
+    _apply_change(compact, {"+": {"a": {"y": 1}}})
+    assert held.attributes == {"nested": {"x": 2}}
+    assert compact.expand().attributes == {"nested": {"x": 1}, "y": 1}
+
+
+def test_knows_which_hosts_are_private() -> None:
+    from automation_runner.ha_connection import _is_private_host
+
+    for url in (
+        "http://home-assistant.home-assistant.svc:8123",
+        "http://10.0.0.5:8123",
+        "http://ha:8123",
+    ):
+        assert _is_private_host(url)
+    for url in ("http://8.8.8.8:8123", "http://ha.example.com"):
+        assert not _is_private_host(url)
+
+
+@arun
+async def test_warns_about_an_unencrypted_token_to_a_public_host(
+    config: Config, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    directory = tmp_path / "ha"
+    directory.mkdir()
+    (directory / "type").write_text("home-assistant")
+    (directory / "url").write_text("http://8.8.8.8:1")
+    (directory / "token").write_text(TOKEN)
+    connection = make(config, tmp_path)
+    with caplog.at_level(logging.WARNING, logger="runtime"):
+        task = asyncio.create_task(connection.run())
+        await until(lambda: "not encrypted" in caplog.text)
+        await down(connection, task)
+    assert TOKEN not in caplog.text

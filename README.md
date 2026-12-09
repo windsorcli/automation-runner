@@ -143,6 +143,7 @@ A routine that has a `home-assistant` connection reads entity states and calls s
 ```python
 from automation_runner import home_assistant
 
+
 async def setup():
     light = home_assistant.state("light.hall")
     if light and light.state == "off":
@@ -161,6 +162,8 @@ It raises `home_assistant.CallRefused` when:
 - the routine sends more than 10 calls each second, after a burst of 50
 
 It raises `home_assistant.HomeAssistantError` when the runtime has no connection and none comes within 10 seconds, when the connection is lost during the call, when Home Assistant does not answer within 30 seconds, or when Home Assistant refuses the call.
+
+The runtime logs a warning when the `url` in the Secret is `http://` and the host is not a private address, because the token then travels unencrypted. Use `https://` for such a host.
 
 The routine is ready when the runtime has authenticated and received the first state message. The runtime reconnects with the same back-off as MQTT. It writes no token, state attribute or service response to the log at the default level.
 
