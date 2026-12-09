@@ -144,6 +144,9 @@ exception message, because it can hold message data. Set
 | `AUTOMATION_ROUTINE` | The routine name. Required. |
 | `AUTOMATION_NAMESPACE` | The pod's namespace. The default is `automations`. |
 | `AUTOMATION_MQTT` | `{"subscribe": [...], "publish": [...]}`. Leave it unset for a routine without MQTT. |
+| `AUTOMATION_MQTT_TLS` | `true` to connect with TLS. The runtime verifies the certificate and the hostname of the broker. The default is `false`. |
+| `AUTOMATION_MQTT_CA_FILE` | A file with the CAs to trust. Needs TLS. The default is the public CAs of the image. |
+| `AUTOMATION_MQTT_PORT` | Replaces the port in the `port` file. |
 | `TZ` | The time zone for `cron`. The default is UTC. |
 | `AUTOMATION_LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. The default is `INFO`. |
 

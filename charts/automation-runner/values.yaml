@@ -9,8 +9,16 @@ mqtt:
   egress:
     # NetworkPolicy peers of the broker. Required for MQTT unless mqttUser.create is true.
     to: []
-    # Port that the broker listens on.
-    port: 1883
+    # Port that the broker listens on. Unset means 8883 with TLS and 1883 without.
+    # port: 1883
+  tls:
+    # Connects every routine with TLS and verifies the broker certificate.
+    enabled: false
+    ca:
+      # ConfigMap with the CA of the broker. Empty means the public CAs, or
+      # cluster-ca with mqttUser.create.
+      configMap: ""
+      key: ca.crt
 
 images:
   python:

@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import ssl
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -72,6 +73,14 @@ class Credentials:
             for name in ("host", "port", "username", "password")
         }
         return cls(values["host"], int(values["port"]), values["username"], values["password"])
+
+
+def tls_context(ca_file: Path | None) -> ssl.SSLContext:
+    """Verify the broker against `ca_file` only, or the public CAs without one."""
+    # Errors from the ssl module do not name the file, so read it first.
+    if ca_file is not None and not ca_file.read_bytes().strip():
+        raise ValueError(f"the CA file {ca_file} is empty")
+    return ssl.create_default_context(cafile=ca_file)
 
 
 @dataclass(frozen=True)
@@ -178,7 +187,8 @@ class Connection:
         properties.SessionExpiryInterval = SESSION_EXPIRY_SECONDS
         client = aiomqtt.Client(
             credentials.host,
-            credentials.port,
+            self.config.mqtt_port or credentials.port,
+            tls_context=tls_context(self.config.mqtt_ca_file) if self.config.mqtt_tls else None,
             username=credentials.username,
             password=credentials.password,
             identifier=self.config.identity,
@@ -274,7 +284,7 @@ class Connection:
                     connected_at = time.monotonic()
                     await self._serve(client)
             except FileNotFoundError as error:
-                logger.warning("waiting for the MQTT Secret: %s is missing", error.filename)
+                logger.warning("waiting for a mounted file: %s is missing", error.filename)
             except (aiomqtt.MqttError, OSError, ValueError) as error:
                 logger.warning("MQTT connection failed: %s", error)
             finally:

@@ -133,3 +133,103 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: images.python.digest
+
+  - it: connects without TLS by default
+    documentIndex: 0
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUTOMATION_MQTT_TLS
+          any: true
+
+  - it: turns on TLS with the public CAs and the port of the Secret
+    documentIndex: 0
+    set:
+      mqtt.tls.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUTOMATION_MQTT_TLS
+            value: "true"
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUTOMATION_MQTT_CA_FILE
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUTOMATION_MQTT_PORT
+          any: true
+      - lengthEqual:
+          path: spec.template.spec.volumes
+          count: 3
+
+  - it: mounts the CA from a ConfigMap
+    documentIndex: 0
+    set:
+      mqtt.tls:
+        enabled: true
+        ca:
+          configMap: broker-ca
+          key: root.pem
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUTOMATION_MQTT_CA_FILE
+            value: /etc/automation/ca/root.pem
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: mqtt-ca
+            mountPath: /etc/automation/ca
+            readOnly: true
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: mqtt-ca
+            configMap:
+              name: broker-ca
+              optional: true
+
+  - it: uses the CA and the TLS port of core
+    documentIndex: 0
+    set:
+      mqttUser.create: true
+      mqtt.tls.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUTOMATION_MQTT_PORT
+            value: "8883"
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: mqtt-ca
+            configMap:
+              name: cluster-ca
+              optional: true
+
+  - it: gives no TLS settings to a routine with no mqtt connection
+    documentIndex: 1
+    set:
+      mqttUser.create: true
+      mqtt.tls.enabled: true
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.volumes
+          count: 2
+      - lengthEqual:
+          path: spec.template.spec.containers[0].env
+          count: 3
+
+  - it: rejects a CA without TLS
+    set:
+      mqtt.tls.ca.configMap: broker-ca
+    asserts:
+      - failedTemplate:
+          errorPattern: Set mqtt.tls.enabled

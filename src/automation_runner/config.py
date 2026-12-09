@@ -39,6 +39,9 @@ class Config:
     log_level: str
     version: str
     namespace: str = "automations"
+    mqtt_tls: bool = False
+    mqtt_ca_file: Path | None = None
+    mqtt_port: int | None = None
 
     @property
     def identity(self) -> str:
@@ -75,6 +78,21 @@ def _mqtt_access(text: str | None) -> MqttAccess | None:
     return MqttAccess(_filters(access, "subscribe"), _filters(access, "publish"))
 
 
+def _flag(env: Mapping[str, str], name: str) -> bool:
+    value = env.get(name) or "false"
+    if value not in ("true", "false"):
+        raise ConfigError(f"{name} must be true or false")
+    return value == "true"
+
+
+def _port(text: str | None) -> int | None:
+    if not text:
+        return None
+    if not (text.isascii() and text.isdigit() and 0 < int(text) < 65536):
+        raise ConfigError(f"AUTOMATION_MQTT_PORT is not a port number: {text!r}")
+    return int(text)
+
+
 def load(env: Mapping[str, str] = os.environ) -> Config:
     """Read and check the settings."""
     routine = env.get("AUTOMATION_ROUTINE", "")
@@ -91,6 +109,10 @@ def load(env: Mapping[str, str] = os.environ) -> Config:
     level = env.get("AUTOMATION_LOG_LEVEL", "INFO").upper()
     if level not in _LEVELS:
         raise ConfigError(f"AUTOMATION_LOG_LEVEL must be one of {', '.join(_LEVELS)}")
+    tls = _flag(env, "AUTOMATION_MQTT_TLS")
+    ca_file = env.get("AUTOMATION_MQTT_CA_FILE")
+    if ca_file and not tls:
+        raise ConfigError("AUTOMATION_MQTT_CA_FILE needs AUTOMATION_MQTT_TLS=true")
     return Config(
         routine=routine,
         mqtt=_mqtt_access(env.get("AUTOMATION_MQTT")),
@@ -100,4 +122,7 @@ def load(env: Mapping[str, str] = os.environ) -> Config:
         log_level=level,
         version=env.get("AUTOMATION_RUNNER_VERSION", "0.0.0"),
         namespace=namespace,
+        mqtt_tls=tls,
+        mqtt_ca_file=Path(ca_file) if ca_file else None,
+        mqtt_port=_port(env.get("AUTOMATION_MQTT_PORT")),
     )

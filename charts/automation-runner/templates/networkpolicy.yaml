@@ -43,7 +43,7 @@ spec:
         {{- fail "Set mqtt.egress.to to the NetworkPolicy peers of your broker, or set mqttUser.create to true." }}
         {{- end }}
       ports:
-        - port: {{ $.Values.mqtt.egress.port | int }}
+        - port: {{ include "automation-runner.mqttPort" $ }}
           protocol: TCP
     {{- end }}
 {{- end }}
