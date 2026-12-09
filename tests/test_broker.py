@@ -100,6 +100,18 @@ def admin(port: int) -> aiomqtt.Client:
     )
 
 
+def discard_session(port: int, identifier: str) -> aiomqtt.Client:
+    return aiomqtt.Client(
+        "127.0.0.1",
+        port,
+        username="admin",
+        password="pw",  # noqa: S106
+        identifier=identifier,
+        protocol=aiomqtt.ProtocolVersion.V5,
+        clean_start=True,
+    )
+
+
 def wait_for_broker(port: int) -> None:
     async def connect() -> None:
         async with admin(port):
@@ -194,5 +206,113 @@ def test_waits_for_the_secret(routine: Config) -> None:
         await until(worker.marker.exists)
         worker.stop()
         await running
+
+    asyncio.run(run())
+
+
+def test_a_routine_that_does_not_load_builds_no_backlog(routine: Config, broker: int) -> None:
+    entry = routine.code_dir / f"{routine.routine}.py"
+
+    async def run() -> None:
+        seen: list[tuple[str, Any]] = []
+
+        def states() -> list[str]:
+            return [payload["state"] for topic, payload in seen if topic.endswith("/status")]
+
+        def replies() -> list[Any]:
+            return [payload["got"] for topic, payload in seen if topic == "lights/hall/set"]
+
+        async with admin(broker) as observer:
+            await observer.subscribe("lights/#", qos=1)
+            await observer.subscribe("automations-hall-lights/status", qos=1)
+            listening = asyncio.create_task(collect(observer, seen))
+
+            entry.write_text("def broken(:")
+            broken = Worker(routine, "bad")
+            running = asyncio.create_task(broken.run())
+            await until(lambda: "error" in states())
+            # More than the broker sends without an acknowledgement.
+            for number in range(30):
+                await observer.publish("sensors/hall/action", str(number), qos=1)
+            await asyncio.sleep(1)
+            broken.stop()
+            await running
+            await until(lambda: states()[-1] == "offline")
+
+            entry.write_text(ROUTINE)
+            fixed = Worker(routine, "good")
+            running = asyncio.create_task(fixed.run())
+            await until(fixed.marker.exists)
+            await observer.publish("sensors/hall/action", "99", qos=1)
+            await until(lambda: 99 in replies())
+            fixed.stop()
+            await running
+            listening.cancel()
+
+        assert replies() == [99]
+
+    asyncio.run(run())
+
+
+def test_skips_retained_messages_unless_a_handler_asks(routine: Config, broker: int) -> None:
+    entry = routine.code_dir / f"{routine.routine}.py"
+    entry.write_text(
+        ROUTINE
+        + """
+
+@mqtt.on("sensors/+/action", retained=True)
+async def state(event: mqtt.Message) -> None:
+    await mqtt.publish("lights/hall/state", {"got": event.payload, "retained": event.retained})
+"""
+    )
+
+    async def run() -> None:
+        seen: list[tuple[str, Any]] = []
+
+        async with admin(broker) as observer:
+            await observer.publish("sensors/porch/action", "5", qos=1, retain=True)
+            # A session from an earlier test would also queue it as a new message.
+            async with discard_session(broker, routine.identity):
+                pass
+            await observer.subscribe("lights/#", qos=1)
+            listening = asyncio.create_task(collect(observer, seen))
+            worker = Worker(routine, "hash")
+            running = asyncio.create_task(worker.run())
+            await until(lambda: seen)
+            await asyncio.sleep(0.5)
+            worker.stop()
+            await running
+            listening.cancel()
+            await observer.publish("sensors/porch/action", b"", qos=1, retain=True)
+
+        assert seen == [("lights/hall/state", {"got": 5, "retained": True})]
+
+    asyncio.run(run())
+
+
+def test_the_broker_reports_a_lost_worker_as_offline(routine: Config, broker: int) -> None:
+    async def run() -> None:
+        seen: list[tuple[str, Any]] = []
+
+        def states() -> list[str]:
+            return [payload["state"] for _, payload in seen]
+
+        async with admin(broker) as observer:
+            await observer.subscribe("automations-hall-lights/status", qos=1)
+            listening = asyncio.create_task(collect(observer, seen))
+            worker = Worker(routine, "hash")
+            running = asyncio.create_task(worker.run())
+            await until(lambda: worker.marker.exists() and "running" in states())
+            seen.clear()
+            # Close the socket without an MQTT disconnect, as a killed pod does.
+            assert worker.connection and worker.connection._client
+            sock = worker.connection._client._client.socket()
+            assert isinstance(sock, socket.socket)
+            sock.shutdown(socket.SHUT_RDWR)
+            await until(lambda: "offline" in states())
+            await until(lambda: states()[-1] == "running")
+            worker.stop()
+            await running
+            listening.cancel()
 
     asyncio.run(run())

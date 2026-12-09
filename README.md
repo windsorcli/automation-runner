@@ -32,7 +32,7 @@ Do not start network work at import.
 
 | Trigger | The handler gets |
 |---|---|
-| `@mqtt.on(filter)` | `topic`, `payload` and `raw`. `payload` is parsed JSON, or a string if the message is not JSON. |
+| `@mqtt.on(filter)` | `topic`, `payload`, `raw` and `retained`. `payload` is parsed JSON, or a string if the message is not JSON. |
 | `@every(seconds=...)` | `scheduled_at`. The minimum interval is 1 second. |
 | `@cron(expression)` | `scheduled_at`. |
 
@@ -46,7 +46,12 @@ the hour field is `*`.
 
 Handlers run one at a time, in the order of arrival. Return quickly, and
 start a task for long work. The entry file can also define `async def
-setup()` and `async def teardown()`.
+setup()` and `async def teardown()`. If `setup` raises, the runtime calls it
+again, after 1 second at first and then at most every 60 seconds.
+
+A handler does not get the stored message that the broker sends for a
+retained topic on subscribe. Use `@mqtt.on(filter, retained=True)` to get
+it. Then `event.retained` is true for that message.
 
 ### Publish
 
@@ -63,8 +68,12 @@ sends `str` and `bytes` as they are, and other values as JSON. It returns
 The MQTT client ID is `<namespace>-<routine>`, and the same name is the root of
 the routine's own topics. The session is persistent and expires 60 seconds
 after a disconnect. The runtime acknowledges a message after its handlers
-return, so a restart does not lose it. A handler can get the same message a
-second time.
+return. The broker sends a QoS 1 message again if a restart interrupts it, so
+a handler can get the same message a second time. A QoS 0 message that
+arrives during a restart is lost. Many devices publish at QoS 0.
+
+While the routine does not load, or `setup` fails, the runtime discards the
+messages that arrive.
 
 The runtime checks the code files every 10 seconds. On a change it calls
 `teardown` and starts a new process. Data in memory is lost.
@@ -76,8 +85,10 @@ The runtime publishes a retained message to
 {"state": "running", "error": null, "code_sha256": "…", "runtime": "python", "version": "…"}
 ```
 
-`state` is `starting`, `running` or `error`. `error` holds the error class
-and the handler name. An `error` state stays until the process restarts.
+`state` is `starting`, `running`, `error` or `offline`. `offline` means that
+the process has no broker connection. `error` holds the error class and the
+handler name. An `error` state stays until the process restarts, or until
+`setup` succeeds on a later try.
 
 Logs are JSON lines on stdout. A stack trace does not include the
 exception message, because it can hold message data. Set

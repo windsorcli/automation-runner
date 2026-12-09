@@ -1,6 +1,7 @@
 """The process that runs the routine."""
 
 import asyncio
+import contextlib
 import importlib.util
 import json
 import logging
@@ -22,6 +23,7 @@ from automation_runner.status import Status
 HANDLER_STOP_SECONDS = 10.0
 TEARDOWN_SECONDS = 8.0
 _MAX_WAITING = 1000
+_MAX_SETUP_RETRY_SECONDS = 60.0
 
 logger = logging.getLogger("runtime")
 
@@ -137,10 +139,13 @@ class Worker:
         matching = [
             subscription
             for subscription in triggers.current.subscriptions
-            if not item.duplicate and topics.matches(subscription.topic_filter, item.topic)
+            if not item.duplicate
+            and (subscription.retained or not item.retain)
+            and topics.matches(subscription.topic_filter, item.topic)
         ]
         if matching:
-            message = mqtt.Message(item.topic, parse_payload(item.payload), item.payload)
+            payload = parse_payload(item.payload)
+            message = mqtt.Message(item.topic, payload, item.payload, item.retain)
             for subscription in matching:
                 await self._call(subscription.handler, f"mqtt {subscription.topic_filter}", message)
         self.connection.ack(item)
@@ -162,6 +167,27 @@ class Worker:
                 self.pending.add(timer)
                 self.queue.put_nowait(Tick(timer, triggers.TimeEvent(due.astimezone(zone))))
 
+    async def _discard(self, seconds: float | None = None) -> None:
+        # Acknowledged, so a routine that cannot run builds no backlog.
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(seconds):
+                while True:
+                    item = await self.queue.get()
+                    if self.connection and isinstance(item, Delivery):
+                        self.connection.ack(item)
+
+    async def _set_up(self, setup: Callable[[], Awaitable[object]]) -> None:
+        delay = 1.0
+        while True:
+            self.busy = True
+            ok = await self._call(setup, "setup")
+            self.busy = False
+            if ok:
+                return
+            await self._discard(delay)
+            self.status.recovered()
+            delay = min(delay * 2, _MAX_SETUP_RETRY_SECONDS)
+
     async def _dispatch(self) -> None:
         try:
             module = load_entry(self.config)
@@ -171,16 +197,13 @@ class Worker:
                 "the routine does not load: %s: %s", type(error).__name__, error, exc_info=error
             )
             self.status.failed(type(error).__name__)
+            await self._discard()
             return
         if self.connection:
             await self.connection.connected.wait()
         setup = getattr(module, "setup", None)
         if setup:
-            self.busy = True
-            ok = await self._call(setup, "setup")
-            self.busy = False
-            if not ok:
-                return
+            await self._set_up(setup)
         self.module = module
         self.started = True
         self._update_ready()

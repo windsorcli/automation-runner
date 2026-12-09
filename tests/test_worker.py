@@ -110,6 +110,23 @@ def test_is_not_ready_when_setup_raises(local_config: Config) -> None:
     assert not worker.marker.exists()
 
 
+def test_runs_setup_again_after_it_raises(local_config: Config) -> None:
+    write(
+        local_config,
+        """
+calls = []
+
+async def setup():
+    calls.append(1)
+    if len(calls) == 1:
+        raise KeyError("x")
+""",
+    )
+    worker = drive(local_config, lambda worker: worker.started)
+    assert worker.status.state == "running"
+    assert worker.status.error is None
+
+
 def test_stops_a_handler_that_does_not_return(
     local_config: Config, monkeypatch: pytest.MonkeyPatch
 ) -> None:

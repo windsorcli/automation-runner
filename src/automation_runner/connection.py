@@ -83,6 +83,7 @@ class Delivery:
     qos: int
     mid: int
     duplicate: bool = False
+    retain: bool = False
 
 
 def is_duplicate(
@@ -184,6 +185,8 @@ class Connection:
             clean_start=False,
             properties=properties,
             keepalive=30,
+            # The broker sends this when the connection ends without a disconnect.
+            will=aiomqtt.Will(self.status_topic, self.status.offline(), qos=1, retain=True),
         )
         # Unacknowledged messages come again after a reload, so none is lost.
         client._client.manual_ack_set(True)
@@ -194,6 +197,16 @@ class Connection:
             await self._status_dirty.wait()
             self._status_dirty.clear()
             await client.publish(self.status_topic, self.status.payload(), qos=1, retain=True)
+
+    async def _publish_offline(
+        self, client: aiomqtt.Client, tasks: list[asyncio.Task[None]]
+    ) -> None:
+        # A clean disconnect discards the will.
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        with contextlib.suppress(aiomqtt.MqttError):
+            await client.publish(self.status_topic, self.status.offline(), qos=1, retain=True)
 
     async def _subscribe(self, client: aiomqtt.Client) -> None:
         self._refused = set()
@@ -213,7 +226,15 @@ class Connection:
             identifiers = getattr(message.properties, "SubscriptionIdentifier", [])
             duplicate = is_duplicate(self.access.subscribe, topic, identifiers, self._refused)
             self.deliver(
-                Delivery(topic, payload, self.session, message.qos, message.mid, duplicate)
+                Delivery(
+                    topic,
+                    payload,
+                    self.session,
+                    message.qos,
+                    message.mid,
+                    duplicate,
+                    message.retain,
+                )
             )
 
     async def _serve(self, client: aiomqtt.Client) -> None:
@@ -233,6 +254,8 @@ class Connection:
             done, _ = await asyncio.wait([*tasks, closing], return_when=asyncio.FIRST_COMPLETED)
             for task in done:
                 task.result()
+            if closing in done:
+                await self._publish_offline(client, tasks)
         finally:
             self.connected.clear()
             self.changed(False)

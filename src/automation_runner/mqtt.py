@@ -15,12 +15,14 @@ class Message:
     topic: str
     payload: Any
     raw: bytes
+    retained: bool = False
 
 
-def on(topic_filter: str) -> Callable[[Handler], Handler]:
+def on(topic_filter: str, *, retained: bool = False) -> Callable[[Handler], Handler]:
     """Call the handler for each message that matches the filter.
 
-    The filter must be inside one of the declared subscribe filters.
+    The filter must be inside one of the declared subscribe filters. Set
+    `retained` to also get the stored messages that arrive on subscribe.
     """
     declared = triggers.current.declared
     if declared is None:
@@ -32,7 +34,7 @@ def on(topic_filter: str) -> Callable[[Handler], Handler]:
 
     def register(handler: Handler) -> Handler:
         triggers.check_handler(handler)
-        triggers.current.subscriptions.append(Subscription(topic_filter, handler))
+        triggers.current.subscriptions.append(Subscription(topic_filter, handler, retained))
         return handler
 
     return register

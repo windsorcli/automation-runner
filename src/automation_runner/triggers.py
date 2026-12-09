@@ -30,6 +30,7 @@ class Subscription:
 
     topic_filter: str
     handler: Handler
+    retained: bool = False
 
 
 @dataclass(frozen=True)
