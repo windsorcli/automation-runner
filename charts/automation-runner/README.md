@@ -117,7 +117,7 @@ routines:
         memory: 512Mi
 ```
 
-Every pod then has CPU and memory requests and a memory limit, which the Kyverno policy `resource-limits-requests` requires. A routine can add a CPU limit, but it cannot remove a field of the default. The schema accepts only `cpu` and `memory` as quantities such as `250m`, `1`, or `256Mi`.
+Every pod then has CPU and memory requests and a memory limit, which the Kyverno policy `resource-limits-requests` requires. A routine can add a CPU limit, but it cannot remove a field of the default. The schema accepts only `cpu` and `memory` as quantities such as `250m`, `1`, or `256Mi`. Write a memory quantity as a string, because Helm can render a large number in exponent form.
 
 The chart does not compare the values. If a routine sets `requests.memory` above the default limit of `128Mi` and sets no `limits.memory`, Kubernetes rejects the pod. Set both values.
 

@@ -322,3 +322,13 @@ tests:
               gpu: "1"
     asserts:
       - failedTemplate: {}
+
+  - it: rejects a memory quantity given as a number
+    set:
+      routines:
+        - name: pico-dimmer
+          resources:
+            limits:
+              memory: 134217728
+    asserts:
+      - failedTemplate: {}
