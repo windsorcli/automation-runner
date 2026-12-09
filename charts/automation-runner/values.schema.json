@@ -84,8 +84,40 @@
           "properties": {
             "mqtt": {"$ref": "#/definitions/mqtt"}
           }
+        },
+        "resources": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requests": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "cpu": {"$ref": "#/definitions/cpu"},
+                "memory": {"$ref": "#/definitions/memory"}
+              }
+            },
+            "limits": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "cpu": {"$ref": "#/definitions/cpu"},
+                "memory": {"$ref": "#/definitions/memory"}
+              }
+            }
+          }
         }
       }
+    },
+    "cpu": {
+      "type": ["string", "number"],
+      "pattern": "^([0-9]+m|[0-9]+(\\.[0-9]+)?)$",
+      "exclusiveMinimum": 0
+    },
+    "memory": {
+      "type": "string",
+      "pattern": "^[0-9]+(\\.[0-9]+)?(Ki|Mi|Gi|Ti|k|M|G|T)?$",
+      "exclusiveMinimum": 0
     },
     "mqtt": {
       "type": "object",

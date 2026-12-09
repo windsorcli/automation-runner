@@ -6,7 +6,8 @@ from automation_runner.status import Status
 
 
 def message(status: Status) -> dict[str, object]:
-    return json.loads(status.payload())
+    result: dict[str, object] = json.loads(status.payload())
+    return result
 
 
 def test_a_new_status_has_no_error() -> None:

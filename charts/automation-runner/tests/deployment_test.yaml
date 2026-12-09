@@ -233,3 +233,102 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: Set mqtt.tls.enabled
+
+  - it: gives each pod the chart default resources
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value:
+            requests:
+              cpu: 10m
+              memory: 48Mi
+            limits:
+              memory: 128Mi
+
+  - it: replaces a default field for one routine only
+    set:
+      routines:
+        - name: pico-dimmer
+          resources:
+            limits:
+              memory: 256Mi
+        - name: nightly
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value:
+            requests:
+              cpu: 10m
+              memory: 48Mi
+            limits:
+              memory: 256Mi
+        documentIndex: 0
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits.memory
+          value: 128Mi
+        documentIndex: 1
+
+  - it: keeps the requests and the memory limit when a routine sets a CPU limit
+    documentIndex: 0
+    set:
+      routines:
+        - name: pico-dimmer
+          resources:
+            requests:
+              cpu: 100m
+            limits:
+              cpu: 500m
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value:
+            requests:
+              cpu: 100m
+              memory: 48Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+
+  - it: does not change the chart default for a later routine
+    documentIndex: 1
+    set:
+      routines:
+        - name: pico-dimmer
+          resources:
+            requests:
+              memory: 64Mi
+        - name: nightly
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.memory
+          value: 48Mi
+
+  - it: rejects a resource that is not a quantity
+    set:
+      routines:
+        - name: pico-dimmer
+          resources:
+            limits:
+              memory: lots
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects an unknown resource key
+    set:
+      routines:
+        - name: pico-dimmer
+          resources:
+            limits:
+              gpu: "1"
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a memory quantity given as a number
+    set:
+      routines:
+        - name: pico-dimmer
+          resources:
+            limits:
+              memory: 134217728
+    asserts:
+      - failedTemplate: {}
