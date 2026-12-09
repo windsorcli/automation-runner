@@ -8,7 +8,7 @@ The chart runs each routine in its own pod. For each routine it makes:
 
 ## Requirements
 
-- The MQTT add-on of `windsorcli/core`, which has the `MQTTUser` resource and the broker in the namespace `system-mqtt`. The add-on MUST allow a user to read and write topics that another user exports. No `core` release does this yet, so the chart has no release.
+- The MQTT add-on of `windsorcli/core`, which has the `MQTTUser` resource and the broker in the namespace `system-mqtt`. The add-on MUST allow a user to read and write topics that another user exports. `core` v0.10.0 adds this and is not released yet, so the chart has no release.
 - A namespace for the release, with the label `mqtt.windsorcli.dev/clients: "true"`. The chart does not make it. The examples use `automations`.
 - A ConfigMap `automations-python` in that namespace, with one file `<routine>.py` for each routine.
 
