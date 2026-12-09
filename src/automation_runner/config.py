@@ -54,6 +54,11 @@ def ready_marker(env: Mapping[str, str] = os.environ) -> Path:
     return Path(env.get("AUTOMATION_RUN_DIR", "/tmp/automation")) / "ready"  # noqa: S108
 
 
+def heartbeat_file(env: Mapping[str, str] = os.environ) -> Path:
+    """Return the file the worker touches while its event loop responds."""
+    return Path(env.get("AUTOMATION_RUN_DIR", "/tmp/automation")) / "heartbeat"  # noqa: S108
+
+
 def _filters(access: dict[str, object], key: str) -> tuple[str, ...]:
     values = access.get(key) or []
     if not isinstance(values, list) or not all(isinstance(value, str) for value in values):

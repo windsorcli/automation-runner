@@ -9,10 +9,11 @@ from automation_runner import logs
 class Status:
     """State of one worker; an error stays until restart or a successful `setup`."""
 
-    def __init__(self, code_sha256: str, version: str) -> None:
-        """Start in the `starting` state."""
+    def __init__(self, code_sha256: str, version: str, restart: str | None = None) -> None:
+        """Start in the `starting` state; `restart` is the cause of this start, if any."""
         self.code_sha256 = code_sha256
         self.version = version
+        self.restart = restart
         self.state = "starting"
         self.error: dict[str, str | None] | None = None
         self.on_change: Callable[[], None] = lambda: None
@@ -45,6 +46,7 @@ class Status:
             {
                 "state": state or self.state,
                 "error": self.error,
+                "restart": self.restart,
                 "code_sha256": self.code_sha256,
                 "runtime": "python",
                 "version": self.version,

@@ -20,6 +20,7 @@ from automation_runner.config import Config
 from automation_runner.connection import Connection, Delivery
 from automation_runner.status import Status
 
+HEARTBEAT_SECONDS = 1.0
 HANDLER_STOP_SECONDS = 10.0
 TEARDOWN_SECONDS = 8.0
 _MAX_WAITING = 1000
@@ -72,10 +73,13 @@ class Worker:
     def __init__(self, config: Config, code_sha256: str) -> None:
         """Prepare an empty registry; `run` imports the routine."""
         self.config = config
-        self.status = Status(code_sha256, config.version)
+        self.status = Status(
+            code_sha256, config.version, os.environ.get("AUTOMATION_RESTART_CAUSE") or None
+        )
         self.queue: asyncio.Queue[Delivery | Tick] = asyncio.Queue()
         self.stopping = asyncio.Event()
         self.marker = configuration.ready_marker()
+        self.heartbeat = configuration.heartbeat_file()
         self.module: ModuleType | None = None
         self.started = False
         self.busy = False
@@ -176,6 +180,13 @@ class Worker:
                     if self.connection and isinstance(item, Delivery):
                         self.connection.ack(item)
 
+    async def _beat(self) -> None:
+        # Only an event loop that is free to run this task keeps the file fresh.
+        self.heartbeat.parent.mkdir(parents=True, exist_ok=True)
+        while True:
+            self.heartbeat.touch()
+            await asyncio.sleep(HEARTBEAT_SECONDS)
+
     async def _set_up(self, setup: Callable[[], Awaitable[object]]) -> None:
         delay = 1.0
         while True:
@@ -250,7 +261,9 @@ class Worker:
             tasks.append(asyncio.create_task(self.connection.run()))
         for task in tasks:
             task.add_done_callback(self._stop_on_failure)
+        beat = asyncio.create_task(self._beat())
         await self.stopping.wait()
+        beat.cancel()
         self.marker.unlink(missing_ok=True)
         await self._stop_dispatch(tasks[0])
         await self._teardown()

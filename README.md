@@ -146,17 +146,25 @@ messages that arrive.
 The runtime checks the code files every 10 seconds. On a change it calls
 `teardown` and starts a new process. Data in memory is lost.
 
+The worker touches a heartbeat file every second from its event loop. A
+handler that blocks the event loop, for example with `time.sleep` or a
+synchronous network call, stops the heartbeat. After 30 seconds without a
+heartbeat the runtime logs an error, kills the process without calling
+`teardown`, and starts a new one. A handler MUST NOT block the event loop for
+30 seconds or more.
+
 The runtime publishes a retained message to
 `<namespace>-<routine>/status`:
 
 ```json
-{"state": "running", "error": null, "code_sha256": "…", "runtime": "python", "version": "…"}
+{"state": "running", "error": null, "restart": null, "code_sha256": "…", "runtime": "python", "version": "…"}
 ```
 
 `state` is `starting`, `running`, `error` or `offline`. `offline` means that
 the process has no broker connection. `error` holds the error class and the
 handler name. An `error` state stays until the process restarts, or until
-`setup` succeeds on a later try.
+`setup` succeeds on a later try. `restart` is `unresponsive` when the process
+replaces one that stopped responding, and `null` otherwise.
 
 Logs are JSON lines on stdout. A stack trace does not include the
 exception message, because it can hold message data. Set
