@@ -82,7 +82,10 @@ jobs:
       - run: uv lock --check
       - run: uv sync --frozen
       - name: Install the broker for the broker tests
-        run: sudo apt-get update && sudo apt-get install -y mosquitto
+        # The AppArmor profile of /usr/sbin/mosquitto blocks the test config, so run a copy.
+        run: |
+          sudo apt-get update && sudo apt-get install -y mosquitto
+          sudo cp /usr/sbin/mosquitto /usr/local/bin/mosquitto
       - name: Run tests in a network namespace with only loopback
         env:
           AUTOMATION_RUNNER_NETWORK_BLOCKED: '1'

@@ -114,7 +114,9 @@ uv run pytest
 
 The broker tests need the `mosquitto` program. Without it, set
 `AUTOMATION_TEST_BROKER_IMAGE` to a Mosquitto image to run them in Docker.
-If neither is available, pytest skips them.
+If neither is available, pytest skips them. On Ubuntu, AppArmor stops the
+packaged `/usr/sbin/mosquitto` from reading the test config. Put a copy of
+the program earlier in `PATH`.
 
 Build the image with `docker build -t automation-runner-python .`.
 
