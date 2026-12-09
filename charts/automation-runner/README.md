@@ -102,6 +102,25 @@ With the `core` broker, `mqtt.tls.enabled` is sufficient:
 
 The pod starts before the CA ConfigMap exists and connects when the ConfigMap appears. It reads the CA before each connect, so a new CA needs no restart.
 
+## Set resources for a routine
+
+A routine item can set `resources`. The chart starts from the value of `resources` and replaces each field that the routine sets, so the other routines keep the default. A routine that sets only `limits.memory` keeps the default CPU and memory requests:
+
+```yaml
+routines:
+  - name: pico-dimmer
+  - name: nightly
+    resources:
+      requests:
+        memory: 128Mi
+      limits:
+        memory: 512Mi
+```
+
+Every pod then has CPU and memory requests and a memory limit, which the Kyverno policy `resource-limits-requests` requires. A routine can add a CPU limit, but it cannot remove a field of the default. The schema accepts only `cpu` and `memory` as quantities such as `250m`, `1`, or `256Mi`.
+
+The chart does not compare the values. If a routine sets `requests.memory` above the default limit of `128Mi` and sets no `limits.memory`, Kubernetes rejects the pod. Set both values.
+
 ## Values
 
 | Key | Default | Description |
@@ -122,6 +141,7 @@ The pod starts before the CA ConfigMap exists and connects when the ConfigMap ap
 | `images.python.repository` | `ghcr.io/windsorcli/automation-runner-python` | Image of the runtime. |
 | `images.python.digest` | set by the release | The chart pulls the image by digest only. Set it when you install the chart from source. |
 | `timeZone` | `UTC` | Time zone of cron triggers, as an IANA name. |
+| `routines[].resources` | none | Requests and limits of this routine. Each field that it sets replaces the field in `resources`. See [Set resources for a routine](#set-resources-for-a-routine). |
 | `resources` | 10m CPU, 48Mi memory, 128Mi limit | Requests and limits of each routine pod. |
 
 A filter MUST NOT start with `$`, and MUST NOT cover every topic, for example `#` or `+/#`.

@@ -84,7 +84,7 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 5
           resources:
-            {{- toYaml $.Values.resources | nindent 12 }}
+            {{- mergeOverwrite (deepCopy $.Values.resources) (deepCopy (.resources | default dict)) | toYaml | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
