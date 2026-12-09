@@ -2,12 +2,13 @@
 
 import json
 from collections.abc import Callable
+from datetime import UTC, datetime
 
 from automation_runner import logs
 
 
 class Status:
-    """State of one worker; an error stays until restart or a successful `setup`."""
+    """State of one worker; `error` stays until a handler succeeds, `last_error` until restart."""
 
     def __init__(self, code_sha256: str, version: str, restart: str | None = None) -> None:
         """Start in the `starting` state; `restart` is the cause of this start, if any."""
@@ -15,25 +16,33 @@ class Status:
         self.version = version
         self.restart = restart
         self.state = "starting"
+        self.ready = False
         self.error: dict[str, str | None] | None = None
+        self.last_error: dict[str, str | None] | None = None
         self.on_change: Callable[[], None] = lambda: None
 
     def running(self) -> None:
         """Record that the routine is ready."""
+        self.ready = True
         if self.state == "starting":
             self.state = "running"
             self.on_change()
 
-    def recovered(self) -> None:
-        """Clear an error from a `setup` that later succeeded."""
-        self.state, self.error = "starting", None
+    def succeeded(self) -> None:
+        """Clear the error of a failed handler run; connection errors stay."""
+        if self.state == "error" and self.error and self.error["handler"]:
+            self.state = "running" if self.ready else "starting"
+            self.error = None
+            self.on_change()
 
     def failed(self, error_class: str) -> None:
         """Record an error by class and handler, never by message."""
         error = {"class": error_class, "handler": logs.handler_name.get()}
-        if self.state != "error" or self.error != error:
-            self.state = "error"
-            self.error = error
+        changed = self.state != "error" or self.error != error
+        self.state = "error"
+        self.error = error
+        self.last_error = {**error, "time": datetime.now(UTC).isoformat(timespec="seconds")}
+        if changed:
             self.on_change()
 
     def offline(self) -> str:
@@ -46,6 +55,7 @@ class Status:
             {
                 "state": state or self.state,
                 "error": self.error,
+                "last_error": self.last_error,
                 "restart": self.restart,
                 "code_sha256": self.code_sha256,
                 "runtime": "python",

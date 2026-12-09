@@ -125,6 +125,28 @@ async def setup():
     worker = drive(local_config, lambda worker: worker.started)
     assert worker.status.state == "running"
     assert worker.status.error is None
+    assert worker.status.last_error
+    assert worker.status.last_error["handler"] == "setup"
+
+
+def test_returns_to_running_when_a_handler_succeeds_after_an_error(local_config: Config) -> None:
+    write(
+        local_config,
+        ROUTINE
+        + """
+@every(seconds=1)
+async def tick(event):
+    note("tick")
+    if len(TRACE.read_text().split()) == 2:
+        raise KeyError("x")
+""",
+    )
+    worker = drive(local_config, lambda w: trace(local_config).count("tick") >= 3)
+    assert worker.status.state == "running"
+    assert worker.status.error is None
+    assert worker.status.last_error
+    assert worker.status.last_error["class"] == "KeyError"
+    assert worker.status.last_error["handler"] == "tick"
 
 
 def test_stops_a_handler_that_does_not_return(
@@ -193,7 +215,9 @@ async def second(event):
         "teardown",
     ]
     assert acked == [1, 2, 4]
-    assert worker.status.error == {"class": "CancelledError", "handler": "second"}
+    assert worker.status.last_error
+    assert worker.status.last_error["class"] == "CancelledError"
+    assert worker.status.last_error["handler"] == "second"
 
 
 @pytest.mark.parametrize(
