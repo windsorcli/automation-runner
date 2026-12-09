@@ -8,16 +8,13 @@ The chart runs each routine in its own pod. For each routine it makes:
 
 ## Requirements
 
-- The MQTT add-on of `windsorcli/core`, which has the `MQTTUser` resource and the broker in the namespace `system-mqtt`. The add-on MUST allow a user to read and write topics that another user exports. No `core` release does this yet, so the chart has no release.
+- The MQTT add-on of `windsorcli/core`, which has the `MQTTUser` resource and the broker in the namespace `system-mqtt`. The add-on MUST allow a user to read and write topics that another user exports. `core` v0.10.0 adds this and is not released yet, so the chart has no release.
 - A namespace for the release, with the label `mqtt.windsorcli.dev/clients: "true"`. The chart does not make it. The examples use `automations`.
 - A ConfigMap `automations-python` in that namespace, with one file `<routine>.py` for each routine.
 
 ## Values
 
 ```yaml
-images:
-  python:
-    digest: sha256:<digest of the image>
 timeZone: America/Denver
 routines:
   - name: pico-dimmer
@@ -36,7 +33,7 @@ routines:
 | `routines[].connections.mqtt.publish` | `[]` | Topic filters that the routine writes. At most 63. |
 | `routines[].connections.mqtt.rotation` | none | Change this string to get a new password. |
 | `images.python.repository` | `ghcr.io/windsorcli/automation-runner-python` | Image of the runtime. |
-| `images.python.digest` | required | The chart pulls the image by digest only. |
+| `images.python.digest` | set by the release | The chart pulls the image by digest only. Set it when you install the chart from source. |
 | `timeZone` | `UTC` | Time zone of cron triggers, as an IANA name. |
 | `resources` | 10m CPU, 48Mi memory, 128Mi limit | Requests and limits of each routine pod. |
 
