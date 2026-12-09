@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 
@@ -27,6 +28,14 @@ def test_has_no_mqtt_connection_by_default() -> None:
     assert config.load(env()).mqtt is None
 
 
+def test_reads_the_tls_settings() -> None:
+    plain = config.load(env())
+    assert (plain.mqtt_tls, plain.mqtt_ca_file, plain.mqtt_port) == (False, None, None)
+    values = env(AUTOMATION_MQTT_TLS="true", AUTOMATION_MQTT_CA_FILE="/ca.crt")
+    loaded = config.load({**values, "AUTOMATION_MQTT_PORT": "8883"})
+    assert (loaded.mqtt_tls, loaded.mqtt_ca_file, loaded.mqtt_port) == (True, Path("/ca.crt"), 8883)
+
+
 @pytest.mark.parametrize(
     "values",
     [
@@ -38,6 +47,10 @@ def test_has_no_mqtt_connection_by_default() -> None:
         {"AUTOMATION_MQTT": '{"subscribe": ["$SYS/x"]}'},
         {"TZ": "Mars/Olympus"},
         {"AUTOMATION_LOG_LEVEL": "loud"},
+        {"AUTOMATION_MQTT_TLS": "yes"},
+        {"AUTOMATION_MQTT_CA_FILE": "/ca.crt"},
+        {"AUTOMATION_MQTT_PORT": "0"},
+        {"AUTOMATION_MQTT_PORT": "mqtt"},
     ],
 )
 def test_refuses_bad_settings(values: dict[str, str]) -> None:

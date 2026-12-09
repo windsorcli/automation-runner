@@ -91,3 +91,22 @@ tests:
       - lengthEqual:
           path: spec.egress
           count: 1
+
+  - it: allows the TLS port with TLS
+    documentIndex: 0
+    set:
+      mqtt.tls.enabled: true
+    asserts:
+      - equal:
+          path: spec.egress[1].ports[0].port
+          value: 8883
+
+  - it: allows the port that mqtt.egress.port names with TLS
+    documentIndex: 0
+    set:
+      mqtt.tls.enabled: true
+      mqtt.egress.port: 8885
+    asserts:
+      - equal:
+          path: spec.egress[1].ports[0].port
+          value: 8885

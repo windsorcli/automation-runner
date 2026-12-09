@@ -14,12 +14,15 @@ import socket
 import subprocess
 import time
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 
 import aiomqtt
 import pytest
 
 from automation_runner.config import Config, MqttAccess
+from automation_runner.connection import Connection
+from automation_runner.status import Status
 from automation_runner.worker import Worker
 
 IMAGE = os.environ.get("AUTOMATION_TEST_BROKER_IMAGE")
@@ -61,10 +64,20 @@ def free_port() -> int:
 
 
 @pytest.fixture(scope="module")
-def broker(tmp_path_factory: pytest.TempPathFactory) -> Iterator[int]:
+def tls_port() -> int:
+    return free_port()
+
+
+@pytest.fixture(scope="module")
+def broker(
+    tmp_path_factory: pytest.TempPathFactory, certificates: Path, tls_port: int
+) -> Iterator[int]:
     directory = tmp_path_factory.mktemp("broker")
     port = free_port()
     listen = "1883" if IMAGE else f"{port} 127.0.0.1"
+    tls_listen = "8883" if IMAGE else f"{tls_port} 127.0.0.1"
+    for name in ("server.crt", "server.key"):
+        shutil.copy(certificates / name, directory / name)
     root = "/broker" if IMAGE else str(directory)
     (directory / "passwd").write_text(
         password_line("automations-hall-lights", "pw") + password_line("admin", "pw")
@@ -73,11 +86,13 @@ def broker(tmp_path_factory: pytest.TempPathFactory) -> Iterator[int]:
     (directory / "mosquitto.conf").write_text(
         f"allow_anonymous false\npassword_file {root}/passwd\n"
         f"acl_file {root}/acl\nlistener {listen}\n"
+        f"listener {tls_listen}\ncertfile {root}/server.crt\nkeyfile {root}/server.key\n"
     )
     for path in (directory, *directory.iterdir()):
         path.chmod(0o755)
     if IMAGE:
         command = ["docker", "run", "--rm", "-p", f"127.0.0.1:{port}:1883"]
+        command += ["-p", f"127.0.0.1:{tls_port}:8883"]
         command += ["-v", f"{directory}:/broker", IMAGE, "mosquitto", "-c"]
     else:
         command = [str(MOSQUITTO), "-c"]
@@ -314,5 +329,48 @@ def test_the_broker_reports_a_lost_worker_as_offline(routine: Config, broker: in
             worker.stop()
             await running
             listening.cancel()
+
+    asyncio.run(run())
+
+
+def test_connects_over_tls_when_the_ca_appears(
+    routine: Config, certificates: Path, tls_port: int, tmp_path: Path
+) -> None:
+    ca_file = tmp_path / "ca.crt"
+    # The Secret keeps the plain port, and the setting replaces it.
+    secure = dataclasses.replace(routine, mqtt_tls=True, mqtt_ca_file=ca_file, mqtt_port=tls_port)
+
+    async def run() -> None:
+        worker = Worker(secure, "hash")
+        running = asyncio.create_task(worker.run())
+        await asyncio.sleep(0.5)
+        assert not worker.marker.exists()
+        shutil.copy(certificates / "ca.crt", ca_file)
+        await until(worker.marker.exists)
+        worker.stop()
+        await running
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ("host", "ca"),
+    [("127.0.0.1", "other-ca.crt"), ("127.0.0.1", None), ("localhost", "ca.crt")],
+)
+def test_refuses_a_broker_it_cannot_verify(
+    routine: Config, certificates: Path, tls_port: int, host: str, ca: str | None
+) -> None:
+    (routine.secret_dir / "host").write_text(host)
+    ca_file = certificates / ca if ca else None
+    secure = dataclasses.replace(routine, mqtt_tls=True, mqtt_ca_file=ca_file, mqtt_port=tls_port)
+    assert secure.mqtt
+    connection = Connection(
+        secure, secure.mqtt, Status("hash", "1"), lambda _: None, lambda _: None
+    )
+
+    async def run() -> None:
+        with pytest.raises(aiomqtt.MqttError, match="CERTIFICATE_VERIFY_FAILED"):
+            async with connection._new_client():
+                pass
 
     asyncio.run(run())

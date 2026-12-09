@@ -30,6 +30,25 @@
             },
             "port": {"type": "integer", "minimum": 1, "maximum": 65535}
           }
+        },
+        "tls": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "ca": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "configMap": {
+                  "type": "string",
+                  "maxLength": 253,
+                  "pattern": "^([a-z0-9]([a-z0-9.-]*[a-z0-9])?)?$"
+                },
+                "key": {"type": "string", "pattern": "^[-._a-zA-Z0-9]+$"}
+              }
+            }
+          }
         }
       }
     },

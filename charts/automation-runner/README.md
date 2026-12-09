@@ -10,7 +10,7 @@ The chart works with any MQTT broker. It can also get credentials from the MQTT 
 
 ## Requirements
 
-- An MQTT broker that accepts MQTT v5 with a username and password, without TLS.
+- An MQTT broker that accepts MQTT v5 with a username and password, with or without TLS.
 - A namespace for the release. The chart does not make it. The examples use `automations`.
 - A ConfigMap `automations-python` in that namespace, with one file `<routine>.py` for each routine.
 - DNS pods with the label `k8s-app: kube-dns` in `kube-system`.
@@ -75,6 +75,33 @@ The username and the topic root of a routine are `<namespace>-<routine>`. Each u
 
 `core` writes the credential to the Secret `mqtt-user-<routine>`.
 
+## Use TLS
+
+Set `mqtt.tls.enabled` to `true`. The setting applies to every routine of the release. Each pod then verifies the certificate and the hostname of the broker, and no setting turns that check off. The chart does not support client certificates.
+
+With your own broker, set `port` in the Secret to the TLS port, and give the CA when it is not a public one:
+
+```yaml
+mqtt:
+  tls:
+    enabled: true
+    ca:
+      configMap: broker-ca
+```
+
+```bash
+kubectl create configmap broker-ca --namespace automations --from-file=ca.crt=<file with the CA>
+```
+
+The routines then trust only the CAs in that file. Without `mqtt.tls.ca.configMap`, they trust the public CAs of the image. The certificate of the broker MUST be valid for the `host` in the Secret.
+
+With the `core` broker, `mqtt.tls.enabled` is sufficient:
+
+- The routines connect to `mqtt.egress.port`, `8883` by default, and not to the port in the Secret.
+- The routines trust the ConfigMap `cluster-ca`. `core` writes it into a namespace with the label `use-custom-ca: "true"`, so set that label on the namespace of the release.
+
+The pod starts before the CA ConfigMap exists and connects when the ConfigMap appears. It reads the CA before each connect, so a new CA needs no restart.
+
 ## Values
 
 | Key | Default | Description |
@@ -88,7 +115,10 @@ The username and the topic root of a routine are `<namespace>-<routine>`. Each u
 | `routines[].connections.mqtt.secretName` | `mqtt-user-<routine>` | Secret with the credential. Not allowed with `mqttUser.create`. |
 | `mqttUser.create` | `false` | Make an `MQTTUser` for each routine that uses MQTT. |
 | `mqtt.egress.to` | `[]` | NetworkPolicy peers of the broker. Required for MQTT unless `mqttUser.create` is `true`. |
-| `mqtt.egress.port` | `1883` | Port that the broker listens on. |
+| `mqtt.egress.port` | `8883` with TLS, `1883` without | Port that the broker listens on. |
+| `mqtt.tls.enabled` | `false` | Connect with TLS and verify the broker. |
+| `mqtt.tls.ca.configMap` | none, `cluster-ca` with `mqttUser.create` | ConfigMap with the CA of the broker. Needs `mqtt.tls.enabled`. |
+| `mqtt.tls.ca.key` | `ca.crt` | Key of the CA in the ConfigMap. |
 | `images.python.repository` | `ghcr.io/windsorcli/automation-runner-python` | Image of the runtime. |
 | `images.python.digest` | set by the release | The chart pulls the image by digest only. Set it when you install the chart from source. |
 | `timeZone` | `UTC` | Time zone of cron triggers, as an IANA name. |

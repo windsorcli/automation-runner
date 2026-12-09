@@ -1,4 +1,12 @@
 {{- include "automation-runner.checkNames" . }}
+{{- $tls := .Values.mqtt.tls }}
+{{- if and $tls.ca.configMap (not $tls.enabled) }}
+{{- fail "Set mqtt.tls.enabled to true, or remove mqtt.tls.ca.configMap." }}
+{{- end }}
+{{- $ca := "" }}
+{{- if $tls.enabled }}
+{{- $ca = $tls.ca.configMap | default (ternary "cluster-ca" "" .Values.mqttUser.create) }}
+{{- end }}
 {{- range .Values.routines }}
 {{- $runtime := .runtime | default "python" }}
 {{- $image := index $.Values.images $runtime }}
@@ -54,6 +62,19 @@ spec:
             {{- if hasKey $connections "mqtt" }}
             - name: AUTOMATION_MQTT
               value: {{ dict "subscribe" ($mqtt.subscribe | default list) "publish" ($mqtt.publish | default list) | toJson | quote }}
+            {{- if $tls.enabled }}
+            - name: AUTOMATION_MQTT_TLS
+              value: "true"
+            {{- if $ca }}
+            - name: AUTOMATION_MQTT_CA_FILE
+              value: {{ printf "/etc/automation/ca/%s" $tls.ca.key | quote }}
+            {{- end }}
+            {{- if $.Values.mqttUser.create }}
+            # core writes the plain port into the Secret.
+            - name: AUTOMATION_MQTT_PORT
+              value: {{ include "automation-runner.mqttPort" $ | quote }}
+            {{- end }}
+            {{- end }}
             {{- end }}
             - name: TZ
               value: {{ $.Values.timeZone | quote }}
@@ -77,6 +98,11 @@ spec:
             - name: mqtt
               mountPath: /etc/automation/mqtt
               readOnly: true
+            {{- if $ca }}
+            - name: mqtt-ca
+              mountPath: /etc/automation/ca
+              readOnly: true
+            {{- end }}
             {{- end }}
             - name: tmp
               mountPath: /tmp
@@ -92,6 +118,12 @@ spec:
             secretName: {{ $mqtt.secretName | default (printf "mqtt-user-%s" .name) | quote }}
             defaultMode: 0440
             optional: true
+        {{- if $ca }}
+        - name: mqtt-ca
+          configMap:
+            name: {{ $ca | quote }}
+            optional: true
+        {{- end }}
         {{- end }}
         - name: tmp
           emptyDir:

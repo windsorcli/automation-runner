@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import json
+import ssl
 from pathlib import Path
 from typing import Any
 
@@ -8,7 +9,14 @@ import aiomqtt
 import pytest
 
 from automation_runner.config import Config
-from automation_runner.connection import Connection, Credentials, RateLimiter, encode, is_duplicate
+from automation_runner.connection import (
+    Connection,
+    Credentials,
+    RateLimiter,
+    encode,
+    is_duplicate,
+    tls_context,
+)
 from automation_runner.status import Status
 
 
@@ -136,3 +144,20 @@ def test_status_holds_the_error_class_only() -> None:
         "runtime": "python",
         "version": "1.2.3",
     }
+
+
+def test_trusts_only_the_given_ca(certificates: Path) -> None:
+    context = tls_context(certificates / "ca.crt")
+    assert context.verify_mode is ssl.CERT_REQUIRED
+    assert context.check_hostname
+    assert [ca["subject"] for ca in context.get_ca_certs()] == [((("commonName", "ca"),),)]
+
+
+def test_refuses_a_missing_or_empty_ca_file(tmp_path: Path) -> None:
+    path = tmp_path / "ca.crt"
+    with pytest.raises(FileNotFoundError) as missing:
+        tls_context(path)
+    assert missing.value.filename == str(path)
+    path.write_text("\n")
+    with pytest.raises(ValueError, match="empty"):
+        tls_context(path)

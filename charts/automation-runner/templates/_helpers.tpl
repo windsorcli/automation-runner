@@ -9,6 +9,11 @@
 {{- end -}}
 {{- end -}}
 
+{{/* Port of the broker. */}}
+{{- define "automation-runner.mqttPort" -}}
+{{- .Values.mqtt.egress.port | default (ternary 8883 1883 .Values.mqtt.tls.enabled) | int -}}
+{{- end -}}
+
 {{/* Labels that select the pod of one routine. Takes (dict "root" $ "name" .name). */}}
 {{- define "automation-runner.selectorLabels" -}}
 app.kubernetes.io/name: automation-runner
