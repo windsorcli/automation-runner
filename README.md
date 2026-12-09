@@ -136,6 +136,36 @@ then logs the error with its stack trace and sets the status to `error`.
 A handler can instead catch `mqtt.PublishError` to try again later or to
 send a different message.
 
+### Control Home Assistant
+
+A routine that has a `home-assistant` connection reads entity states and calls services:
+
+```python
+from automation_runner import home_assistant
+
+async def setup():
+    light = home_assistant.state("light.hall")
+    if light and light.state == "off":
+        await home_assistant.call("light.turn_on", "light.hall", {"brightness": 128})
+```
+
+`home_assistant.state(entity_id)` returns the last state that the runtime received, or `None` when Home Assistant has no such entity. The result has `state`, `attributes`, `last_changed` and `last_updated`. It raises `home_assistant.HomeAssistantError` for an entity that is not in `entities`.
+
+`await home_assistant.call(service, entity_id=None, data=None, response=False)` calls the service `<domain>.<service>`. `entity_id` is one entity ID or a list of them. It returns the service response when `response` is true.
+
+It raises `home_assistant.CallRefused` when:
+
+- the service is not in `services`
+- an entity is not in `entities`
+- `data` has `entity_id`, `area_id`, `device_id`, `floor_id` or `label_id`, so a target cannot bypass the rules
+- the routine sends more than 10 calls each second, after a burst of 50
+
+It raises `home_assistant.HomeAssistantError` when the runtime has no connection and none comes within 10 seconds, when the connection is lost during the call, when Home Assistant does not answer within 30 seconds, or when Home Assistant refuses the call.
+
+The routine is ready when the runtime has authenticated and received the first state message. The runtime reconnects with the same back-off as MQTT. It writes no token, state attribute or service response to the log at the default level.
+
+The `test` command has no Home Assistant, so `state` and `call` raise `RuntimeError` there.
+
 ### Test a routine on your machine
 
 `python -m automation_runner test` runs a routine file with no broker and no
@@ -224,6 +254,8 @@ exception message, because it can hold message data. Set
 | `AUTOMATION_MQTT_TLS` | `true` to connect with TLS. The runtime verifies the certificate and the hostname of the broker. The default is `false`. |
 | `AUTOMATION_MQTT_CA_FILE` | A file with the CAs to trust. Needs TLS. The default is the public CAs of the image. |
 | `AUTOMATION_MQTT_PORT` | Replaces the port in the `port` file. |
+| `AUTOMATION_HOME_ASSISTANT` | `{"services": [...], "entities": [...]}`. At most 64 services and 256 entities. Leave it unset for a routine without Home Assistant. |
+| `AUTOMATION_HOME_ASSISTANT_SECRET_DIR` | Replaces `/etc/automation/home-assistant`. |
 | `TZ` | The time zone for `cron`. The default is UTC. |
 | `AUTOMATION_LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. The default is `INFO`. |
 
@@ -231,6 +263,7 @@ exception message, because it can hold message data. Set
 |---|---|
 | `/etc/automation/code` | The code files. |
 | `/etc/automation/mqtt` | The files `host`, `port`, `username` and `password`. The runtime reads them before each connect. |
+| `/etc/automation/home-assistant` | The files `type` (`home-assistant`), `url` and `token`. The runtime reads them before each connect. |
 | `/tmp` | A writable directory. |
 
 `python3 -m automation_runner ready` exits with 0 when the routine is

@@ -18,6 +18,13 @@
 {{- if and (not $.Values.mqttUser.create) $mqtt.rotation }}
 {{- fail (printf "Remove connections.mqtt.rotation from routine %q, or set mqttUser.create to true." .name) }}
 {{- end }}
+{{- $ha := index $connections "home-assistant" | default dict }}
+{{- if and $.Values.homeAssistantUser.create $ha.secretName }}
+{{- fail (printf "Remove connections.home-assistant.secretName from routine %q. With homeAssistantUser.create, core names the Secret." .name) }}
+{{- end }}
+{{- if and (not $.Values.homeAssistantUser.create) $ha.rotation }}
+{{- fail (printf "Remove connections.home-assistant.rotation from routine %q, or set homeAssistantUser.create to true." .name) }}
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -76,6 +83,10 @@ spec:
             {{- end }}
             {{- end }}
             {{- end }}
+            {{- if hasKey $connections "home-assistant" }}
+            - name: AUTOMATION_HOME_ASSISTANT
+              value: {{ dict "services" ($ha.services | default list) "entities" ($ha.entities | default list) | toJson | quote }}
+            {{- end }}
             - name: TZ
               value: {{ $.Values.timeZone | quote }}
           readinessProbe:
@@ -104,6 +115,11 @@ spec:
               readOnly: true
             {{- end }}
             {{- end }}
+            {{- if hasKey $connections "home-assistant" }}
+            - name: home-assistant
+              mountPath: /etc/automation/home-assistant
+              readOnly: true
+            {{- end }}
             - name: tmp
               mountPath: /tmp
       volumes:
@@ -124,6 +140,14 @@ spec:
             name: {{ $ca | quote }}
             optional: true
         {{- end }}
+        {{- end }}
+        {{- if hasKey $connections "home-assistant" }}
+        # Optional, so the pod starts before the credential exists.
+        - name: home-assistant
+          secret:
+            secretName: {{ $ha.secretName | default (printf "home-assistant-user-%s" .name) | quote }}
+            defaultMode: 0440
+            optional: true
         {{- end }}
         - name: tmp
           emptyDir:

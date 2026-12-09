@@ -1,0 +1,59 @@
+suite: HomeAssistantUser
+templates:
+  - homeassistantuser.yaml
+release:
+  namespace: automations
+set:
+  homeAssistantUser.create: true
+tests:
+  - it: renders no claim unless homeAssistantUser.create is true
+    set:
+      homeAssistantUser.create: false
+    values:
+      - ../ci/core-values.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: builds a control claim from the routine values
+    values:
+      - ../ci/core-values.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: metadata.name
+          value: porch-light
+      - equal:
+          path: metadata.annotations["homeassistant.windsorcli.dev/rotate"]
+          value: "1"
+      - equal:
+          path: spec
+          value:
+            access: control
+            services: [light.turn_on, light.turn_off]
+            entities: [light.porch]
+
+  - it: builds a read claim when the routine declares no services
+    set:
+      routines:
+        - name: watcher
+          connections:
+            home-assistant:
+              entities: [sensor.temp]
+    asserts:
+      - notExists:
+          path: metadata.annotations
+      - equal:
+          path: spec
+          value:
+            access: read
+            entities: [sensor.temp]
+
+  - it: renders no claim for a routine with no home-assistant connection
+    set:
+      routines:
+        - name: nightly
+    asserts:
+      - hasDocuments:
+          count: 0

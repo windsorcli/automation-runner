@@ -3,6 +3,8 @@ images:
     digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
 mqttUser:
   create: true
+homeAssistantUser:
+  create: true
 routines:
   - name: pico-dimmer
     connections:
@@ -11,3 +13,9 @@ routines:
         publish: ["zigbee2mqtt/hall_light/set"]
         rotation: "1"
   - name: nightly
+  - name: porch-light
+    connections:
+      home-assistant:
+        services: ["light.turn_on", "light.turn_off"]
+        entities: ["light.porch"]
+        rotation: "1"
