@@ -1,0 +1,94 @@
+"""Registration of handlers and timers."""
+
+import inspect
+import math
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from automation_runner.schedule import Cron
+
+Handler = Callable[[Any], Awaitable[object]]
+Publisher = Callable[[str, Any, bool], Awaitable[bool]]
+
+
+class RegistrationError(Exception):
+    """A routine registers a handler that the runtime cannot run."""
+
+
+@dataclass(frozen=True)
+class TimeEvent:
+    """The event of an interval or cron trigger."""
+
+    scheduled_at: datetime
+
+
+@dataclass(frozen=True)
+class Subscription:
+    """A handler for MQTT messages."""
+
+    topic_filter: str
+    handler: Handler
+
+
+@dataclass(frozen=True)
+class Timer:
+    """A handler for an interval or a cron expression."""
+
+    handler: Handler
+    seconds: float | None = None
+    cron: Cron | None = None
+
+    @property
+    def label(self) -> str:
+        """Name of the trigger in logs."""
+        return f"cron {self.cron.expression}" if self.cron else f"every {self.seconds}s"
+
+
+class Registry:
+    """What one worker knows about its routine."""
+
+    def __init__(self, subscribe: tuple[str, ...] | None = None) -> None:
+        """Take the declared subscribe filters, or None without an MQTT connection."""
+        self.declared = subscribe
+        self.subscriptions: list[Subscription] = []
+        self.timers: list[Timer] = []
+        self.publisher: Publisher | None = None
+
+
+current = Registry()
+
+
+def check_handler(handler: Handler) -> None:
+    """Refuse a handler that is not an async function."""
+    if not inspect.iscoroutinefunction(handler):
+        raise RegistrationError(f"handler {handler.__name__} must be an async function")
+
+
+def every(*, seconds: float) -> Callable[[Handler], Handler]:
+    """Call the handler at a fixed interval."""
+    if not math.isfinite(seconds) or seconds < 1:
+        raise RegistrationError("every() needs seconds of at least 1")
+
+    def register(handler: Handler) -> Handler:
+        check_handler(handler)
+        current.timers.append(Timer(handler, seconds=seconds))
+        return handler
+
+    return register
+
+
+def cron(expression: str) -> Callable[[Handler], Handler]:
+    """Call the handler on a five-field cron expression, in the zone of `TZ`."""
+    try:
+        parsed = Cron.parse(expression)
+    except ValueError as error:
+        raise RegistrationError(str(error)) from error
+
+    def register(handler: Handler) -> Handler:
+        check_handler(handler)
+        current.timers.append(Timer(handler, cron=parsed))
+        return handler
+
+    return register

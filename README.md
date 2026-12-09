@@ -5,6 +5,102 @@ reacts to MQTT messages and publishes commands.
 
 The repo has no release yet.
 
+## Write a routine
+
+A routine named `hall-lights` is the file `hall-lights.py`. It can import
+other files from the same directory.
+
+```python
+from automation_runner import cron, log, mqtt
+
+
+@mqtt.on("lutron2mqtt/+/+/action")
+async def dim(event: mqtt.Message) -> None:
+    if event.payload.get("action") == "press":
+        await mqtt.publish("zigbee2mqtt/hall_light/set", {"brightness_step": -40})
+
+
+@cron("0 23 * * *")
+async def lights_off(event) -> None:
+    log.info("lights off")
+    await mqtt.publish("zigbee2mqtt/hall_light/set", {"state": "OFF"})
+```
+
+Do not start network work at import.
+
+### Triggers
+
+| Trigger | The handler gets |
+|---|---|
+| `@mqtt.on(filter)` | `topic`, `payload` and `raw`. `payload` is parsed JSON, or a string if the message is not JSON. |
+| `@every(seconds=...)` | `scheduled_at`. The minimum interval is 1 second. |
+| `@cron(expression)` | `scheduled_at`. |
+
+Each handler is an `async` function. The filter of `mqtt.on` must be
+inside a filter that the routine declares in `subscribe`.
+
+A cron expression has five fields in the time zone of `TZ`. It accepts
+numbers, `*`, `,`, `-` and `/`. A time that does not exist on a
+daylight-saving day does not run. A repeated time runs one time, unless
+the hour field is `*`.
+
+Handlers run one at a time, in the order of arrival. Return quickly, and
+start a task for long work. The entry file can also define `async def
+setup()` and `async def teardown()`.
+
+### Publish
+
+`await mqtt.publish(topic, payload, retain=False)` sends at QoS 1. It
+sends `str` and `bytes` as they are, and other values as JSON. It returns
+`False` and logs an error when:
+
+- the topic is not in `publish` and not under `automations-<routine>/`
+- `retain` is true outside `automations-<routine>/`
+- the routine sends more than 10 messages each second, after a burst of 50
+
+## What the runtime does
+
+The MQTT client ID is `automations-<routine>`. The session is persistent
+and expires 60 seconds after a disconnect. The runtime acknowledges a
+message after its handlers return, so a restart does not lose it. A
+handler can get the same message a second time.
+
+The runtime checks the code files every 10 seconds. On a change it calls
+`teardown` and starts a new process. Data in memory is lost.
+
+The runtime publishes a retained message to
+`automations-<routine>/status`:
+
+```json
+{"state": "running", "error": null, "code_sha256": "…", "runtime": "python", "version": "…"}
+```
+
+`state` is `starting`, `running` or `error`. `error` holds the error class
+and the handler name. An `error` state stays until the process restarts.
+
+Logs are JSON lines on stdout. A stack trace does not include the
+exception message, because it can hold message data. Set
+`AUTOMATION_LOG_LEVEL=DEBUG` to include it.
+
+## Run the image
+
+| Variable | Value |
+|---|---|
+| `AUTOMATION_ROUTINE` | The routine name. Required. |
+| `AUTOMATION_MQTT` | `{"subscribe": [...], "publish": [...]}`. Leave it unset for a routine without MQTT. |
+| `TZ` | The time zone for `cron`. The default is UTC. |
+| `AUTOMATION_LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. The default is `INFO`. |
+
+| Mount | Content |
+|---|---|
+| `/etc/automation/code` | The code files. |
+| `/etc/automation/mqtt` | The files `host`, `port`, `username` and `password`. The runtime reads them before each connect. |
+| `/tmp` | A writable directory. |
+
+`python3 -m automation_runner ready` exits with 0 when the routine is
+imported, `setup` returned, and the broker connection is up. Use it as the
+readiness probe.
+
 ## Development
 
 Install [uv](https://docs.astral.sh/uv/). Then run these commands:
@@ -15,6 +111,10 @@ uv run ruff check . && uv run ruff format --check .
 uv run mypy
 uv run pytest
 ```
+
+The broker tests need the `mosquitto` program. Without it, set
+`AUTOMATION_TEST_BROKER_IMAGE` to a Mosquitto image to run them in Docker.
+If neither is available, pytest skips them.
 
 Build the image with `docker build -t automation-runner-python .`.
 

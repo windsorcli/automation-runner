@@ -1,0 +1,256 @@
+"""The process that runs the routine."""
+
+import asyncio
+import importlib.util
+import json
+import logging
+import os
+import signal
+import sys
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from types import ModuleType
+from typing import Any
+
+from automation_runner import config as configuration
+from automation_runner import logs, mqtt, topics, triggers
+from automation_runner.config import Config
+from automation_runner.connection import Connection, Delivery
+from automation_runner.status import Status
+
+HANDLER_STOP_SECONDS = 10.0
+TEARDOWN_SECONDS = 8.0
+_MAX_WAITING = 1000
+
+logger = logging.getLogger("runtime")
+
+
+@dataclass(frozen=True)
+class Tick:
+    """A due timer."""
+
+    timer: triggers.Timer
+    event: triggers.TimeEvent
+
+
+def parse_payload(raw: bytes) -> Any:
+    """Return parsed JSON when the bytes are JSON, else a string."""
+    try:
+        return json.loads(raw)
+    except (ValueError, RecursionError):
+        return raw.decode(errors="replace")
+
+
+def load_entry(config: Config) -> ModuleType:
+    """Import `<routine>.py` from the code directory."""
+    path = config.code_dir / f"{config.routine}.py"
+    if not path.is_file():
+        raise FileNotFoundError(f"entry file {path} does not exist")
+    # Cached bytecode can hide a change of the same size within one second.
+    sys.dont_write_bytecode = True
+    # Appended, so a code file cannot hide the standard library.
+    sys.path.append(str(config.code_dir))
+    name = f"routine_{config.routine.replace('-', '_')}"
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot import {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    for hook in ("setup", "teardown"):
+        if hasattr(module, hook):
+            triggers.check_handler(getattr(module, hook))
+    return module
+
+
+class Worker:
+    """Run the handlers of one routine, one at a time."""
+
+    def __init__(self, config: Config, code_sha256: str) -> None:
+        """Prepare an empty registry; `run` imports the routine."""
+        self.config = config
+        self.status = Status(code_sha256, config.version)
+        self.queue: asyncio.Queue[Delivery | Tick] = asyncio.Queue()
+        self.stopping = asyncio.Event()
+        self.marker = configuration.ready_marker()
+        self.module: ModuleType | None = None
+        self.started = False
+        self.busy = False
+        self.pending: set[triggers.Timer] = set()
+        self.connection: Connection | None = None
+        if config.mqtt:
+            self.connection = Connection(
+                config, config.mqtt, self.status, self._deliver, lambda _: self._update_ready()
+            )
+        triggers.current = triggers.Registry(config.mqtt.subscribe if config.mqtt else None)
+        if self.connection:
+            triggers.current.publisher = self.connection.publish
+
+    def stop(self) -> None:
+        """Ask the worker to run `teardown` and exit."""
+        self.stopping.set()
+
+    def _update_ready(self) -> None:
+        connected = self.connection is None or self.connection.connected.is_set()
+        if self.started and connected and not self.stopping.is_set():
+            self.marker.parent.mkdir(parents=True, exist_ok=True)
+            self.marker.touch()
+            self.status.running()
+        else:
+            self.marker.unlink(missing_ok=True)
+
+    def _deliver(self, delivery: Delivery) -> None:
+        if delivery.qos == 0 and self.queue.qsize() >= _MAX_WAITING:
+            logger.warning("handlers are too slow: dropped a QoS 0 message")
+            return
+        self.queue.put_nowait(delivery)
+
+    async def _call(
+        self, function: Callable[..., Awaitable[object]], trigger: str, *args: object
+    ) -> bool:
+        handler = logs.handler_name.set(function.__name__)
+        source = logs.trigger_name.set(trigger)
+        try:
+            await function(*args)
+            return True
+        except (Exception, asyncio.CancelledError) as error:
+            # A cancel of this task passes; one from inside the handler is its error.
+            task = asyncio.current_task()
+            if isinstance(error, asyncio.CancelledError) and task and task.cancelling():
+                raise
+            logger.error("%s raised %s", function.__name__, type(error).__name__, exc_info=error)
+            self.status.failed(type(error).__name__)
+            return False
+        finally:
+            logs.handler_name.reset(handler)
+            logs.trigger_name.reset(source)
+
+    async def _handle(self, item: Delivery | Tick) -> None:
+        if isinstance(item, Tick):
+            self.pending.discard(item.timer)
+            await self._call(item.timer.handler, item.timer.label, item.event)
+            return
+        # The broker sends an old connection's unacknowledged messages again.
+        if self.connection is None or item.session != self.connection.session:
+            return
+        matching = [
+            subscription
+            for subscription in triggers.current.subscriptions
+            if not item.duplicate and topics.matches(subscription.topic_filter, item.topic)
+        ]
+        if matching:
+            message = mqtt.Message(item.topic, parse_payload(item.payload), item.payload)
+            for subscription in matching:
+                await self._call(subscription.handler, f"mqtt {subscription.topic_filter}", message)
+        self.connection.ack(item)
+
+    async def _timer(self, timer: triggers.Timer) -> None:
+        zone = self.config.zone
+        due = datetime.now(UTC)
+        while True:
+            now = datetime.now(UTC)
+            if timer.cron:
+                due = timer.cron.next_after(max(now, due), zone)
+            else:
+                step = timedelta(seconds=timer.seconds or 0)
+                # Missed intervals are skipped, not run late.
+                due += step * max(1, (now - due) // step + 1)
+            while (wait := (due - datetime.now(UTC)).total_seconds()) > 0:
+                await asyncio.sleep(min(wait, 30.0))
+            if timer not in self.pending:
+                self.pending.add(timer)
+                self.queue.put_nowait(Tick(timer, triggers.TimeEvent(due.astimezone(zone))))
+
+    async def _dispatch(self) -> None:
+        try:
+            module = load_entry(self.config)
+        except (Exception, SystemExit) as error:
+            # No message was handled yet, so the exception text holds no payload.
+            logger.error(
+                "the routine does not load: %s: %s", type(error).__name__, error, exc_info=error
+            )
+            self.status.failed(type(error).__name__)
+            return
+        if self.connection:
+            await self.connection.connected.wait()
+        setup = getattr(module, "setup", None)
+        if setup:
+            self.busy = True
+            ok = await self._call(setup, "setup")
+            self.busy = False
+            if not ok:
+                return
+        self.module = module
+        self.started = True
+        self._update_ready()
+        timers = [asyncio.create_task(self._timer(timer)) for timer in triggers.current.timers]
+        try:
+            while not self.stopping.is_set():
+                item = await self.queue.get()
+                self.busy = True
+                await self._handle(item)
+                self.busy = False
+        finally:
+            for task in timers:
+                task.cancel()
+
+    async def _stop_dispatch(self, dispatch: asyncio.Task[None]) -> None:
+        # An idle dispatcher stops at once; a running handler gets time to return.
+        if not self.busy:
+            dispatch.cancel()
+        done, _ = await asyncio.wait([dispatch], timeout=HANDLER_STOP_SECONDS)
+        if not done:
+            logger.error("a handler did not return in %s s", HANDLER_STOP_SECONDS)
+            dispatch.cancel()
+            await asyncio.wait([dispatch], timeout=1)
+
+    async def _teardown(self) -> None:
+        teardown = getattr(self.module, "teardown", None)
+        if teardown is None:
+            return
+        try:
+            async with asyncio.timeout(TEARDOWN_SECONDS):
+                await self._call(teardown, "teardown")
+        except TimeoutError:
+            logger.error("teardown did not return in %s s", TEARDOWN_SECONDS)
+
+    def _stop_on_failure(self, task: asyncio.Task[None]) -> None:
+        if not task.cancelled() and task.exception():
+            self.stop()
+
+    async def run(self) -> None:
+        """Run until `stop` is called, or raise when the runtime itself fails."""
+        self.marker.unlink(missing_ok=True)
+        tasks = [asyncio.create_task(self._dispatch())]
+        if self.connection:
+            tasks.append(asyncio.create_task(self.connection.run()))
+        for task in tasks:
+            task.add_done_callback(self._stop_on_failure)
+        await self.stopping.wait()
+        self.marker.unlink(missing_ok=True)
+        await self._stop_dispatch(tasks[0])
+        await self._teardown()
+        if self.connection:
+            self.connection.close()
+        for task in tasks:
+            if task.done() and not task.cancelled():
+                task.result()
+        if self.connection:
+            await tasks[1]
+
+
+async def _run(config: Config) -> None:
+    worker = Worker(config, os.environ.get("AUTOMATION_CODE_SHA256", ""))
+    loop = asyncio.get_running_loop()
+    for number in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(number, worker.stop)
+    await worker.run()
+
+
+def main() -> int:
+    """Run one worker process."""
+    config = configuration.load()
+    logs.configure(config.routine, config.log_level)
+    asyncio.run(_run(config))
+    return 0

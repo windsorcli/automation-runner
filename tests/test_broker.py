@@ -1,0 +1,198 @@
+"""Tests against a real Mosquitto broker.
+
+The tests use the `mosquitto` program, or the image in `AUTOMATION_TEST_BROKER_IMAGE`.
+"""
+
+import asyncio
+import base64
+import dataclasses
+import hashlib
+import json
+import os
+import shutil
+import socket
+import subprocess
+import time
+from collections.abc import Callable, Iterator
+from typing import Any
+
+import aiomqtt
+import pytest
+
+from automation_runner.config import Config, MqttAccess
+from automation_runner.worker import Worker
+
+IMAGE = os.environ.get("AUTOMATION_TEST_BROKER_IMAGE")
+MOSQUITTO = shutil.which("mosquitto") or shutil.which("mosquitto", path="/usr/sbin")
+
+pytestmark = pytest.mark.skipif(not (IMAGE or MOSQUITTO), reason="no Mosquitto broker")
+
+ACL = """
+user automations-hall-lights
+topic readwrite automations-hall-lights/#
+topic read sensors/#
+topic write lights/#
+user admin
+topic readwrite #
+"""
+
+ROUTINE = """
+from automation_runner import mqtt
+
+
+@mqtt.on("sensors/+/action")
+async def dim(event: mqtt.Message) -> None:
+    await mqtt.publish("lights/hall/set", {"got": event.payload})
+"""
+
+
+def password_line(user: str, password: str) -> str:
+    salt = os.urandom(12)
+    digest = hashlib.pbkdf2_hmac("sha512", password.encode(), salt, 101, 64)
+    encoded = (base64.b64encode(part).decode() for part in (salt, digest))
+    return "{}:$7$101${}${}\n".format(user, *encoded)
+
+
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port: int = probe.getsockname()[1]
+        return port
+
+
+@pytest.fixture(scope="module")
+def broker(tmp_path_factory: pytest.TempPathFactory) -> Iterator[int]:
+    directory = tmp_path_factory.mktemp("broker")
+    port = free_port()
+    listen = "1883" if IMAGE else f"{port} 127.0.0.1"
+    root = "/broker" if IMAGE else str(directory)
+    (directory / "passwd").write_text(
+        password_line("automations-hall-lights", "pw") + password_line("admin", "pw")
+    )
+    (directory / "acl").write_text(ACL)
+    (directory / "mosquitto.conf").write_text(
+        f"allow_anonymous false\npassword_file {root}/passwd\n"
+        f"acl_file {root}/acl\nlistener {listen}\n"
+    )
+    for path in (directory, *directory.iterdir()):
+        path.chmod(0o755)
+    if IMAGE:
+        command = ["docker", "run", "--rm", "-p", f"127.0.0.1:{port}:1883"]
+        command += ["-v", f"{directory}:/broker", IMAGE, "mosquitto", "-c"]
+    else:
+        command = [str(MOSQUITTO), "-c"]
+    process = subprocess.Popen([*command, f"{root}/mosquitto.conf"])  # noqa: S603
+    try:
+        wait_for_broker(port)
+        yield port
+    finally:
+        process.terminate()
+        process.wait(30)
+
+
+def admin(port: int) -> aiomqtt.Client:
+    return aiomqtt.Client(
+        "127.0.0.1",
+        port,
+        username="admin",
+        password="pw",  # noqa: S106
+        protocol=aiomqtt.ProtocolVersion.V5,
+    )
+
+
+def wait_for_broker(port: int) -> None:
+    async def connect() -> None:
+        async with admin(port):
+            pass
+
+    end = time.monotonic() + 30
+    while True:
+        try:
+            asyncio.run(connect())
+            return
+        except aiomqtt.MqttError:
+            assert time.monotonic() < end
+            time.sleep(0.2)
+
+
+@pytest.fixture
+def routine(config: Config, broker: int) -> Config:
+    config.secret_dir.mkdir()
+    secret = {"host": "127.0.0.1", "port": str(broker), "password": "pw"}
+    secret["username"] = config.identity
+    for name, value in secret.items():
+        (config.secret_dir / name).write_text(value)
+    (config.code_dir / f"{config.routine}.py").write_text(ROUTINE)
+    access = MqttAccess(("sensors/#", "sensors/+/action"), ("lights/#",))
+    return dataclasses.replace(config, mqtt=access)
+
+
+async def until(condition: Callable[[], object]) -> None:
+    async with asyncio.timeout(15):
+        while not condition():
+            await asyncio.sleep(0.02)
+
+
+async def collect(client: aiomqtt.Client, into: list[tuple[str, Any]]) -> None:
+    async for message in client.messages:
+        assert isinstance(message.payload, bytes)
+        into.append((str(message.topic), json.loads(message.payload)))
+
+
+def test_reacts_reports_status_and_loses_no_message_on_reload(routine: Config, broker: int) -> None:
+    async def run() -> None:
+        seen: list[tuple[str, Any]] = []
+
+        def replies() -> list[Any]:
+            return [payload["got"] for topic, payload in seen if topic == "lights/hall/set"]
+
+        def states() -> list[str]:
+            return [payload["state"] for topic, payload in seen if topic.endswith("/status")]
+
+        async with admin(broker) as observer:
+            await observer.subscribe("lights/#", qos=1)
+            await observer.subscribe("automations-hall-lights/status", qos=1)
+            listening = asyncio.create_task(collect(observer, seen))
+
+            first = Worker(routine, "hash-1")
+            running = asyncio.create_task(first.run())
+            await until(lambda: first.marker.exists() and "running" in states())
+            await observer.publish("sensors/hall/action", "1", qos=1)
+            await until(lambda: replies() == [1])
+            first.stop()
+            await running
+
+            # The broker holds this message for the persistent session.
+            await observer.publish("sensors/hall/action", "2", qos=1)
+
+            second = Worker(routine, "hash-2")
+            running = asyncio.create_task(second.run())
+            await until(lambda: replies() == [1, 2])
+            await observer.publish("sensors/hall/action", "3", qos=1)
+            await until(lambda: len(replies()) >= 3)
+            await asyncio.sleep(0.5)
+            second.stop()
+            await running
+            listening.cancel()
+
+        # Two declared filters match each message, and the handler runs once.
+        assert replies() == [1, 2, 3]
+        assert second.status.state == "running"
+
+    asyncio.run(run())
+
+
+def test_waits_for_the_secret(routine: Config) -> None:
+    async def run() -> None:
+        password = routine.secret_dir / "password"
+        password.unlink()
+        worker = Worker(routine, "hash")
+        running = asyncio.create_task(worker.run())
+        await asyncio.sleep(0.5)
+        assert not worker.marker.exists()
+        password.write_text("pw")
+        await until(worker.marker.exists)
+        worker.stop()
+        await running
+
+    asyncio.run(run())

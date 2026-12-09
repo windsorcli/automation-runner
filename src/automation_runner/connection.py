@@ -1,0 +1,260 @@
+"""The MQTT session and the publish rules."""
+
+import asyncio
+import contextlib
+import json
+import logging
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import aiomqtt
+from paho.mqtt.packettypes import PacketTypes
+from paho.mqtt.properties import Properties
+
+from automation_runner import topics
+from automation_runner.config import Config, MqttAccess
+from automation_runner.status import Status
+
+SESSION_EXPIRY_SECONDS = 60
+PUBLISH_RATE = 10.0
+PUBLISH_BURST = 50
+_CONNECT_WAIT_SECONDS = 10.0
+_MAX_RETRY_SECONDS = 30.0
+
+logger = logging.getLogger("runtime")
+
+
+class RateLimiter:
+    """A token bucket."""
+
+    def __init__(
+        self,
+        rate: float = PUBLISH_RATE,
+        burst: int = PUBLISH_BURST,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        """Start with a full bucket."""
+        self.rate = rate
+        self.burst = burst
+        self.clock = clock
+        self.tokens = float(burst)
+        self.updated = clock()
+
+    def allow(self) -> bool:
+        """Take one token if there is one."""
+        now = self.clock()
+        self.tokens = min(self.burst, self.tokens + (now - self.updated) * self.rate)
+        self.updated = now
+        if self.tokens < 1:
+            return False
+        self.tokens -= 1
+        return True
+
+
+@dataclass(frozen=True)
+class Credentials:
+    """The content of the MQTT Secret."""
+
+    host: str
+    port: int
+    username: str
+    password: str
+
+    @classmethod
+    def read(cls, directory: Path) -> "Credentials":
+        """Read the Secret files."""
+        values = {
+            name: (directory / name).read_text(encoding="utf-8")
+            for name in ("host", "port", "username", "password")
+        }
+        return cls(values["host"], int(values["port"]), values["username"], values["password"])
+
+
+@dataclass(frozen=True)
+class Delivery:
+    """A received message and how to acknowledge it."""
+
+    topic: str
+    payload: bytes
+    session: int
+    qos: int
+    mid: int
+    duplicate: bool = False
+
+
+def is_duplicate(
+    declared: tuple[str, ...], topic: str, identifiers: list[int], refused: set[int]
+) -> bool:
+    """Tell whether this is an extra copy of a message from overlapping filters."""
+    # The broker sends one copy for each filter; only the first filter's copy counts.
+    matching = [
+        index
+        for index, f in enumerate(declared, 1)
+        if index not in refused and topics.matches(f, topic)
+    ]
+    return len(matching) > 1 and bool(identifiers) and matching[0] not in identifiers
+
+
+def encode(payload: Any) -> bytes:
+    """Turn a payload value into bytes."""
+    if isinstance(payload, bytes | bytearray):
+        return bytes(payload)
+    if isinstance(payload, str):
+        return payload.encode()
+    return json.dumps(payload, allow_nan=False).encode()
+
+
+class Connection:
+    """One persistent session that reconnects until it is closed."""
+
+    def __init__(
+        self,
+        config: Config,
+        access: MqttAccess,
+        status: Status,
+        deliver: Callable[[Delivery], None],
+        changed: Callable[[bool], None],
+    ) -> None:
+        """Take the callbacks for received messages and for connect or disconnect."""
+        self.config = config
+        self.access = access
+        self.status = status
+        self.deliver = deliver
+        self.changed = changed
+        self.root = f"{config.identity}/#"
+        self.status_topic = f"{config.identity}/status"
+        self.limiter = RateLimiter()
+        self.session = 0
+        self.connected = asyncio.Event()
+        self.subscribing = True
+        self._client: aiomqtt.Client | None = None
+        self._refused: set[int] = set()
+        self._closing = asyncio.Event()
+        self._status_dirty = asyncio.Event()
+        status.on_change = self._status_dirty.set
+
+    async def publish(self, topic: str, payload: Any, retain: bool) -> bool:
+        """Apply the publish rules, then send at QoS 1."""
+        own = topics.covers(self.root, topic)
+        if not topics.is_valid_topic(topic) or not (
+            own or any(topics.covers(granted, topic) for granted in self.access.publish)
+        ):
+            logger.error("publish refused: topic %r is not in connections.mqtt.publish", topic)
+            self.status.failed("PublishRefused")
+            return False
+        if retain and not own:
+            logger.error("publish refused: retain is only for %s, not %r", self.root, topic)
+            self.status.failed("RetainRefused")
+            return False
+        data = encode(payload)
+        if not self.limiter.allow():
+            logger.error("message dropped: over the publish rate limit, topic %r", topic)
+            self.status.failed("RateLimited")
+            return False
+        async with asyncio.timeout(_CONNECT_WAIT_SECONDS):
+            await self.connected.wait()
+        if self._client is None:
+            raise aiomqtt.MqttError("not connected")
+        await self._client.publish(topic, data, qos=1, retain=retain)
+        return True
+
+    def ack(self, delivery: Delivery) -> None:
+        """Acknowledge a message, if its connection is still the current one."""
+        if self._client is not None and delivery.session == self.session and delivery.qos:
+            self._client._client.ack(delivery.mid, delivery.qos)
+
+    def close(self) -> None:
+        """Disconnect and stop reconnecting; the broker keeps the session."""
+        self._closing.set()
+
+    def _new_client(self) -> aiomqtt.Client:
+        credentials = Credentials.read(self.config.secret_dir)
+        properties = Properties(PacketTypes.CONNECT)  # type: ignore[no-untyped-call]
+        properties.SessionExpiryInterval = SESSION_EXPIRY_SECONDS
+        client = aiomqtt.Client(
+            credentials.host,
+            credentials.port,
+            username=credentials.username,
+            password=credentials.password,
+            identifier=self.config.identity,
+            protocol=aiomqtt.ProtocolVersion.V5,
+            clean_start=False,
+            properties=properties,
+            keepalive=30,
+        )
+        # Unacknowledged messages come again after a reload, so none is lost.
+        client._client.manual_ack_set(True)
+        return client
+
+    async def _publish_status(self, client: aiomqtt.Client) -> None:
+        while True:
+            await self._status_dirty.wait()
+            self._status_dirty.clear()
+            await client.publish(self.status_topic, self.status.payload(), qos=1, retain=True)
+
+    async def _subscribe(self, client: aiomqtt.Client) -> None:
+        self._refused = set()
+        for index, topic_filter in enumerate(self.access.subscribe, 1):
+            properties = Properties(PacketTypes.SUBSCRIBE)  # type: ignore[no-untyped-call]
+            properties.SubscriptionIdentifier = index
+            codes = await client.subscribe(topic_filter, qos=1, properties=properties)
+            if any(getattr(code, "value", code) >= 128 for code in codes):
+                self._refused.add(index)
+                logger.error("the broker refused the subscription to %r", topic_filter)
+                self.status.failed("SubscriptionRefused")
+
+    async def _receive(self, client: aiomqtt.Client) -> None:
+        async for message in client.messages:
+            topic = str(message.topic)
+            payload = message.payload if isinstance(message.payload, bytes) else b""
+            identifiers = getattr(message.properties, "SubscriptionIdentifier", [])
+            duplicate = is_duplicate(self.access.subscribe, topic, identifiers, self._refused)
+            self.deliver(
+                Delivery(topic, payload, self.session, message.qos, message.mid, duplicate)
+            )
+
+    async def _serve(self, client: aiomqtt.Client) -> None:
+        self.session += 1
+        self._client = client
+        self._status_dirty.set()
+        tasks = [
+            asyncio.create_task(self._receive(client)),
+            asyncio.create_task(self._publish_status(client)),
+        ]
+        closing = asyncio.create_task(self._closing.wait())
+        try:
+            await self._subscribe(client)
+            self.connected.set()
+            self.changed(True)
+            logger.info("connected to the broker")
+            done, _ = await asyncio.wait([*tasks, closing], return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                task.result()
+        finally:
+            self.connected.clear()
+            self.changed(False)
+            for task in [*tasks, closing]:
+                task.cancel()
+            await asyncio.gather(*tasks, closing, return_exceptions=True)
+
+    async def run(self) -> None:
+        """Keep the session up until `close` is called."""
+        delay = 1.0
+        while not self._closing.is_set():
+            try:
+                async with self._new_client() as client:
+                    delay = 1.0
+                    await self._serve(client)
+            except FileNotFoundError:
+                logger.warning("waiting for the MQTT Secret in %s", self.config.secret_dir)
+            except (aiomqtt.MqttError, OSError, ValueError) as error:
+                logger.warning("MQTT connection failed: %s", error)
+            finally:
+                self._client = None
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(delay):
+                    await self._closing.wait()
+            delay = min(delay * 2, _MAX_RETRY_SECONDS)

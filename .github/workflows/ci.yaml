@@ -81,6 +81,8 @@ jobs:
           version: 0.13.13
       - run: uv lock --check
       - run: uv sync --frozen
+      - name: Install the broker for the broker tests
+        run: sudo apt-get update && sudo apt-get install -y mosquitto
       - name: Run tests in a network namespace with only loopback
         env:
           AUTOMATION_RUNNER_NETWORK_BLOCKED: '1'
