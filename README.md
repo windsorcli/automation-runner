@@ -51,7 +51,7 @@ gh attestation verify "oci://ghcr.io/windsorcli/automation-runner-python:$VERSIO
 ## Write a routine
 
 A routine named `hall-lights` is the file `hall-lights.py`. It can import
-other files from the same directory.
+other files from the same directory. See [Share code between routines](#share-code-between-routines).
 
 ```python
 from automation_runner import cron, log, mqtt
@@ -70,6 +70,20 @@ async def lights_off(event) -> None:
 ```
 
 Do not start network work at import.
+
+### Share code between routines
+
+A routine imports a helper file with `import helper` or `from helper import x`,
+where `helper.py` is in the same ConfigMap. Put a file that more than one
+routine uses in the ConfigMap and import it from each routine. Use
+absolute imports only: the runtime does not run a routine as part of a
+package, so a relative import fails. The ConfigMap has no subdirectories.
+
+Each pod reads the whole ConfigMap, so a routine can read the code of the
+other routines. Do not put a secret in a routine file.
+
+State in a helper module is not shared. Each routine runs in its own process
+and gets its own copy.
 
 ### Triggers
 
@@ -157,8 +171,14 @@ arrives during a restart is lost. Many devices publish at QoS 0.
 While the routine does not load, or `setup` fails, the runtime discards the
 messages that arrive.
 
-The runtime checks the code files every 10 seconds. On a change it calls
-`teardown` and starts a new process. Data in memory is lost.
+The runtime checks the code files of the routine every 10 seconds. These are
+`<routine>.py` and each file that it imports, directly or through another
+helper. The runtime finds the imports in the source, including an import
+inside a function, so an edit to an unrelated file does not restart the
+routine. A name that a routine builds at run time, for example with
+`importlib.import_module`, is not found: import the file by name too. On a
+change the runtime calls `teardown` and starts a new process. Data in memory
+is lost. An edit to a helper restarts each routine that imports it.
 
 The worker touches a heartbeat file every second from its event loop. A
 handler that blocks the event loop, for example with `time.sleep` or a

@@ -41,15 +41,36 @@ def wait_for(condition: Callable[[], bool], seconds: float = 30) -> None:
         time.sleep(0.05)
 
 
-def test_hash_follows_names_and_content(tmp_path: Path) -> None:
-    empty = code_hash(tmp_path)
-    (tmp_path / "a.py").write_text("1")
-    one = code_hash(tmp_path)
+def test_hash_follows_the_files_of_the_routine(tmp_path: Path) -> None:
+    empty = code_hash(tmp_path, "a")
+    (tmp_path / "a.py").write_text("import helper\nimport os.path\n")
+    (tmp_path / "helper.py").write_text("from deep import x\n")
+    (tmp_path / "deep.py").write_text("x = 1")
+    (tmp_path / "other.py").write_text("import deep\n")
     (tmp_path / "..data").write_text("ignored")
-    assert code_hash(tmp_path) == one != empty
-    (tmp_path / "a.py").rename(tmp_path / "b.py")
-    assert code_hash(tmp_path) != one
-    assert code_hash(tmp_path / "missing") == empty
+    one = code_hash(tmp_path, "a")
+    assert one != empty
+    assert code_hash(tmp_path / "missing", "a") == empty
+    (tmp_path / "other.py").write_text("changed")
+    assert code_hash(tmp_path, "a") == one
+    assert code_hash(tmp_path, "other") != code_hash(tmp_path, "a")
+    (tmp_path / "deep.py").write_text("x = 2")
+    assert code_hash(tmp_path, "a") != one
+
+
+def test_hash_sees_a_helper_that_appears_or_is_imported_late(tmp_path: Path) -> None:
+    (tmp_path / "a.py").write_text("def setup():\n    import late\n")
+    one = code_hash(tmp_path, "a")
+    (tmp_path / "late.py").write_text("1")
+    assert code_hash(tmp_path, "a") != one
+
+
+def test_hash_survives_a_file_that_does_not_parse(tmp_path: Path) -> None:
+    (tmp_path / "a.py").write_text("import helper\n")
+    (tmp_path / "helper.py").write_text("def (:\n")
+    broken = code_hash(tmp_path, "a")
+    (tmp_path / "helper.py").write_text("x = 1\n")
+    assert code_hash(tmp_path, "a") != broken
 
 
 def test_reloads_on_a_change_and_stops_on_sigterm(tmp_path: Path) -> None:
@@ -123,7 +144,7 @@ def test_restarts_a_worker_whose_event_loop_is_blocked(
         monkeypatch.setenv(name, value)
     monkeypatch.delenv("AUTOMATION_MQTT", raising=False)
     marker = run_dir / "ready"
-    supervisor = Supervisor(code_dir, marker, run_dir / "heartbeat", unresponsive_seconds=4)
+    supervisor = Supervisor(code_dir, "demo", marker, run_dir / "heartbeat", unresponsive_seconds=4)
     thread = threading.Thread(target=supervisor.run)
     with caplog.at_level(logging.ERROR, logger="runtime"):
         thread.start()
