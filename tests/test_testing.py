@@ -99,3 +99,11 @@ def test_cli_marks_refused(routine: Path, capsys: pytest.CaptureFixture[str]) ->
     entry.main(["test", str(routine), "--fire", "off", "--publish", "lights/#"])
     lines = [json.loads(x) for x in capsys.readouterr().out.splitlines()]
     assert [x.get("refused", False) for x in lines] == [False, True, False]
+
+
+def test_cli_bad_time_zone(
+    routine: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("TZ", "Not/AZone")
+    assert entry.main(["test", str(routine)]) == 2
+    assert "error:" in capsys.readouterr().err
