@@ -3,7 +3,7 @@
 ## Report a vulnerability
 
 Do not open a public issue for a security problem. Report it through
-[private vulnerability reporting](https://github.com/windsorcli/mqtt-automation/security/advisories/new).
+[private vulnerability reporting](https://github.com/windsorcli/automation-runner/security/advisories/new).
 
 Include the version, the steps to reproduce the problem, and its effect.
 A maintainer replies after the report is triaged.
