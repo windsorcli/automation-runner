@@ -129,12 +129,16 @@ def run_routine(
     A handler error is collected in `Result.errors` and the run continues.
     """
     routine = routine.resolve()
+    try:
+        tz = ZoneInfo(zone)
+    except (KeyError, ValueError) as error:
+        raise ConfigError(f"TZ is not a known time zone: {zone!r}") from error
     config = Config(
         routine=routine.stem,
         mqtt=MqttAccess(tuple(subscribe), tuple(publish or ())),
         code_dir=routine.parent,
         secret_dir=routine.parent,
-        zone=ZoneInfo(zone),
+        zone=tz,
         log_level="INFO",
         version="test",
         namespace=namespace,
@@ -182,7 +186,13 @@ def main(argv: Sequence[str]) -> int:
             publish=args.publish,
             zone=os.environ.get("TZ") or "UTC",
         )
-    except (ConfigError, triggers.RegistrationError, LookupError, OSError, ImportError) as error:
+    except (
+        ConfigError,
+        triggers.RegistrationError,
+        LookupError,
+        OSError,
+        ImportError,
+    ) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
     for item in result.published:
