@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from automation_runner import topics
 
 _NAME = re.compile(r"[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?")
+_NAMESPACE = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 _LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 
 
@@ -37,11 +38,12 @@ class Config:
     zone: ZoneInfo
     log_level: str
     version: str
+    namespace: str = "automations"
 
     @property
     def identity(self) -> str:
         """Client ID, broker user and topic root of the routine."""
-        return f"automations-{self.routine}"
+        return f"{self.namespace}-{self.routine}"
 
 
 def ready_marker(env: Mapping[str, str] = os.environ) -> Path:
@@ -78,6 +80,9 @@ def load(env: Mapping[str, str] = os.environ) -> Config:
     routine = env.get("AUTOMATION_ROUTINE", "")
     if not _NAME.fullmatch(routine):
         raise ConfigError("AUTOMATION_ROUTINE is missing or not a routine name")
+    namespace = env.get("AUTOMATION_NAMESPACE") or "automations"
+    if not _NAMESPACE.fullmatch(namespace):
+        raise ConfigError("AUTOMATION_NAMESPACE is not a namespace name")
     zone_name = env.get("TZ") or "UTC"
     try:
         zone = ZoneInfo(zone_name)
@@ -94,4 +99,5 @@ def load(env: Mapping[str, str] = os.environ) -> Config:
         zone=zone,
         log_level=level,
         version=env.get("AUTOMATION_RUNNER_VERSION", "0.0.0"),
+        namespace=namespace,
     )

@@ -9,6 +9,12 @@ def env(**values: str) -> dict[str, str]:
     return {"AUTOMATION_ROUTINE": "hall-lights", **values}
 
 
+def test_the_namespace_starts_the_identity() -> None:
+    assert config.load(env(AUTOMATION_NAMESPACE="home")).identity == "home-hall-lights"
+    with pytest.raises(config.ConfigError):
+        config.load(env(AUTOMATION_NAMESPACE="a/#"))
+
+
 def test_reads_the_mqtt_access() -> None:
     access = {"subscribe": ["sensors/#"], "publish": None, "extra": 1}
     loaded = config.load(env(AUTOMATION_MQTT=json.dumps(access), TZ="America/Chicago"))

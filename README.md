@@ -54,22 +54,23 @@ setup()` and `async def teardown()`.
 sends `str` and `bytes` as they are, and other values as JSON. It returns
 `False` and logs an error when:
 
-- the topic is not in `publish` and not under `automations-<routine>/`
-- `retain` is true outside `automations-<routine>/`
+- the topic is not in `publish` and not under `<namespace>-<routine>/`
+- `retain` is true outside `<namespace>-<routine>/`
 - the routine sends more than 10 messages each second, after a burst of 50
 
 ## What the runtime does
 
-The MQTT client ID is `automations-<routine>`. The session is persistent
-and expires 60 seconds after a disconnect. The runtime acknowledges a
-message after its handlers return, so a restart does not lose it. A
-handler can get the same message a second time.
+The MQTT client ID is `<namespace>-<routine>`, and the same name is the root of
+the routine's own topics. The session is persistent and expires 60 seconds
+after a disconnect. The runtime acknowledges a message after its handlers
+return, so a restart does not lose it. A handler can get the same message a
+second time.
 
 The runtime checks the code files every 10 seconds. On a change it calls
 `teardown` and starts a new process. Data in memory is lost.
 
 The runtime publishes a retained message to
-`automations-<routine>/status`:
+`<namespace>-<routine>/status`:
 
 ```json
 {"state": "running", "error": null, "code_sha256": "…", "runtime": "python", "version": "…"}
@@ -87,6 +88,7 @@ exception message, because it can hold message data. Set
 | Variable | Value |
 |---|---|
 | `AUTOMATION_ROUTINE` | The routine name. Required. |
+| `AUTOMATION_NAMESPACE` | The pod's namespace. The default is `automations`. |
 | `AUTOMATION_MQTT` | `{"subscribe": [...], "publish": [...]}`. Leave it unset for a routine without MQTT. |
 | `TZ` | The time zone for `cron`. The default is UTC. |
 | `AUTOMATION_LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. The default is `INFO`. |
