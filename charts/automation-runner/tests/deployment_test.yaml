@@ -1,0 +1,99 @@
+suite: Deployment
+templates:
+  - deployment.yaml
+release:
+  namespace: automations
+values:
+  - ../ci/values.yaml
+tests:
+  - it: runs one replica of each routine and never two together
+    asserts:
+      - hasDocuments:
+          count: 2
+      - equal:
+          path: spec.replicas
+          value: 1
+      - equal:
+          path: spec.strategy
+          value:
+            type: Recreate
+
+  - it: locks down the pod
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: false
+      - equal:
+          path: spec.template.spec.securityContext
+          value:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+      - equal:
+          path: spec.template.spec.containers[0].securityContext
+          value:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: ^ghcr.io/windsorcli/automation-runner-python@sha256:[0-9a-f]{64}$
+
+  - it: passes the routine and its filters to the runtime
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: AUTOMATION_ROUTINE
+              value: pico-dimmer
+            - name: AUTOMATION_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: AUTOMATION_MQTT
+              value: '{"publish":["zigbee2mqtt/hall_light/set"],"subscribe":["lutron2mqtt/+/+/action"]}'
+            - name: TZ
+              value: UTC
+
+  - it: mounts the code and the credential of the routine
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes
+          value:
+            - name: code
+              configMap:
+                name: automations-python
+                optional: true
+            - name: mqtt
+              secret:
+                secretName: mqtt-user-pico-dimmer
+                defaultMode: 0440
+                optional: true
+            - name: tmp
+              emptyDir:
+                medium: Memory
+                sizeLimit: 16Mi
+
+  - it: gives no credential to a routine with no mqtt connection
+    documentIndex: 1
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.volumes
+          count: 2
+      - lengthEqual:
+          path: spec.template.spec.containers[0].env
+          count: 3
+
+  - it: fails when the image has no digest
+    set:
+      images.python.digest: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: images.python.digest

@@ -1,0 +1,33 @@
+{{- include "automation-runner.checkNames" . }}
+{{- range .Values.routines }}
+{{- if hasKey (.connections | default dict) "mqtt" }}
+{{- $mqtt := .connections.mqtt }}
+{{- $root := printf "%s-%s" $.Release.Namespace .name }}
+---
+apiVersion: mqtt.windsorcli.dev/v1alpha1
+kind: MQTTUser
+metadata:
+  name: {{ .name | quote }}
+  namespace: {{ $.Release.Namespace | quote }}
+  labels:
+    {{- include "automation-runner.labels" (dict "root" $ "name" .name) | nindent 4 }}
+  {{- with $mqtt.rotation }}
+  annotations:
+    mqtt.windsorcli.dev/rotate: {{ . | quote }}
+  {{- end }}
+spec:
+  auth: password
+  consumer: false
+  topicRoots:
+    - {{ $root | quote }}
+  {{- with $mqtt.subscribe }}
+  subscribe:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  publish:
+    {{- append ($mqtt.publish | default list) (printf "%s/#" $root) | toYaml | nindent 4 }}
+  exports:
+    subscribe:
+      - {{ printf "%s/status" $root | quote }}
+{{- end }}
+{{- end }}

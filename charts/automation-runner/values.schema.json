@@ -1,0 +1,71 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "global": {"type": "object"},
+    "routines": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {"$ref": "#/definitions/routine"}
+    },
+    "images": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "python": {"$ref": "#/definitions/image"}
+      }
+    },
+    "timeZone": {"type": "string", "minLength": 1},
+    "resources": {"type": "object"}
+  },
+  "definitions": {
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repository": {"type": "string", "minLength": 1},
+        "digest": {"type": "string", "pattern": "^(sha256:[0-9a-f]{64})?$"}
+      }
+    },
+    "routine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$"},
+        "runtime": {"type": "string", "enum": ["python"]},
+        "connections": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mqtt": {"$ref": "#/definitions/mqtt"}
+          }
+        }
+      }
+    },
+    "mqtt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subscribe": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {"$ref": "#/definitions/topicFilter"}
+        },
+        "publish": {
+          "type": "array",
+          "maxItems": 63,
+          "items": {"$ref": "#/definitions/topicFilter"}
+        },
+        "rotation": {"type": "string"}
+      }
+    },
+    "topicFilter": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "not": {"pattern": "^(\\$|(\\+/)*#$)"}
+    }
+  }
+}

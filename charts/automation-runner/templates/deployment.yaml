@@ -1,0 +1,94 @@
+{{- include "automation-runner.checkNames" . }}
+{{- range .Values.routines }}
+{{- $runtime := .runtime | default "python" }}
+{{- $image := index $.Values.images $runtime }}
+{{- $connections := .connections | default dict }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ printf "automation-%s" .name | quote }}
+  namespace: {{ $.Release.Namespace | quote }}
+  labels:
+    {{- include "automation-runner.labels" (dict "root" $ "name" .name) | nindent 4 }}
+spec:
+  replicas: 1
+  # One MQTT client ID per routine, so two pods must never run together.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "automation-runner.selectorLabels" (dict "root" $ "name" .name) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "automation-runner.labels" (dict "root" $ "name" .name) | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: routine
+          image: "{{ $image.repository }}@{{ required (printf "Set images.%s.digest to the digest of the image." $runtime) $image.digest }}"
+          env:
+            - name: AUTOMATION_ROUTINE
+              value: {{ .name | quote }}
+            - name: AUTOMATION_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            {{- if hasKey $connections "mqtt" }}
+            {{- $mqtt := $connections.mqtt | default dict }}
+            - name: AUTOMATION_MQTT
+              value: {{ dict "subscribe" ($mqtt.subscribe | default list) "publish" ($mqtt.publish | default list) | toJson | quote }}
+            {{- end }}
+            - name: TZ
+              value: {{ $.Values.timeZone | quote }}
+          readinessProbe:
+            exec:
+              command: ["/usr/bin/python3", "-m", "automation_runner", "ready"]
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml $.Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: code
+              mountPath: /etc/automation/code
+              readOnly: true
+            {{- if hasKey $connections "mqtt" }}
+            - name: mqtt
+              mountPath: /etc/automation/mqtt
+              readOnly: true
+            {{- end }}
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: code
+          configMap:
+            name: automations-{{ $runtime }}
+            optional: true
+        {{- if hasKey $connections "mqtt" }}
+        # Optional, so the pod starts before the credential exists.
+        - name: mqtt
+          secret:
+            secretName: mqtt-user-{{ .name }}
+            defaultMode: 0440
+            optional: true
+        {{- end }}
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi
+{{- end }}

@@ -1,0 +1,80 @@
+suite: MQTTUser
+templates:
+  - mqttuser.yaml
+release:
+  namespace: automations
+tests:
+  - it: builds the claim from the routine values
+    values:
+      - ../ci/values.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: metadata.name
+          value: pico-dimmer
+      - equal:
+          path: metadata.annotations["mqtt.windsorcli.dev/rotate"]
+          value: "1"
+      - equal:
+          path: spec
+          value:
+            auth: password
+            consumer: false
+            topicRoots: [automations-pico-dimmer]
+            subscribe: ["lutron2mqtt/+/+/action"]
+            publish: ["zigbee2mqtt/hall_light/set", "automations-pico-dimmer/#"]
+            exports:
+              subscribe: [automations-pico-dimmer/status]
+
+  - it: gives a connection with no filters only the routine root
+    set:
+      routines:
+        - name: status-only
+          connections:
+            mqtt: {}
+    asserts:
+      - notExists:
+          path: metadata.annotations
+      - notExists:
+          path: spec.subscribe
+      - equal:
+          path: spec.publish
+          value: [automations-status-only/#]
+
+  - it: renders no claim for a routine with no mqtt connection
+    set:
+      routines:
+        - name: nightly
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: rejects two routines with the same name
+    set:
+      routines:
+        - name: twin
+        - name: twin
+    asserts:
+      - failedTemplate:
+          errorPattern: unique name
+
+  - it: rejects a filter that starts with $
+    set:
+      routines:
+        - name: spy
+          connections:
+            mqtt:
+              subscribe: ["$SYS/#"]
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a filter that covers every topic
+    set:
+      routines:
+        - name: spy
+          connections:
+            mqtt:
+              publish: ["+/#"]
+    asserts:
+      - failedTemplate: {}

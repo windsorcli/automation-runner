@@ -1,0 +1,43 @@
+suite: NetworkPolicy
+templates:
+  - networkpolicy.yaml
+release:
+  namespace: automations
+values:
+  - ../ci/values.yaml
+tests:
+  - it: allows DNS and the broker for a routine with an mqtt connection
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: metadata.name
+          value: automation-pico-dimmer
+      - equal:
+          path: spec.policyTypes
+          value: [Ingress, Egress]
+      - equal:
+          path: spec.ingress
+          value: []
+      - lengthEqual:
+          path: spec.egress
+          count: 2
+      - equal:
+          path: spec.egress[1]
+          value:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: system-mqtt
+                podSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: mosquitto
+            ports:
+              - port: 1883
+                protocol: TCP
+
+  - it: allows only DNS for a routine with no connection
+    documentIndex: 1
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 1
