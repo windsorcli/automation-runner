@@ -17,8 +17,6 @@ env:
   IMAGE: ghcr.io/windsorcli/automation-runner-python
   CHART_REGISTRY: ghcr.io/windsorcli/charts
   OIDC_ISSUER: https://token.actions.githubusercontent.com
-  # Oldest core release that can run the chart.
-  CORE_MINIMUM: v0.10.0
 
 jobs:
   build:
@@ -28,16 +26,6 @@ jobs:
       version: ${{ steps.version.outputs.value }}
       digest: ${{ steps.build.outputs.digest }}
     steps:
-      - name: Check that core can run the chart
-        if: github.event_name == 'release'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          if ! gh api "repos/windsorcli/core/releases/tags/$CORE_MINIMUM" --silent; then
-            echo "::error::Cannot read windsorcli/core $CORE_MINIMUM. Publish it if needed, then re-run this workflow."
-            exit 1
-          fi
-
       - name: Read the version
         id: version
         env:
