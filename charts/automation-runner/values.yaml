@@ -1,6 +1,17 @@
 # One item for each routine. See README.md for the keys.
 routines: []
 
+mqttUser:
+  # Creates a windsorcli/core MQTTUser for each routine that uses MQTT.
+  create: false
+
+mqtt:
+  egress:
+    # NetworkPolicy peers of the broker. Required for MQTT unless mqttUser.create is true.
+    to: []
+    # Port that the broker listens on.
+    port: 1883
+
 images:
   python:
     repository: ghcr.io/windsorcli/automation-runner-python

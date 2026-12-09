@@ -3,10 +3,21 @@ templates:
   - mqttuser.yaml
 release:
   namespace: automations
+set:
+  mqttUser.create: true
 tests:
-  - it: builds the claim from the routine values
+  - it: renders no claim unless mqttUser.create is true
+    set:
+      mqttUser.create: false
     values:
       - ../ci/values.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: builds the claim from the routine values
+    values:
+      - ../ci/core-values.yaml
     asserts:
       - hasDocuments:
           count: 1

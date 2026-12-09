@@ -3,6 +3,13 @@
 {{- $runtime := .runtime | default "python" }}
 {{- $image := index $.Values.images $runtime }}
 {{- $connections := .connections | default dict }}
+{{- $mqtt := $connections.mqtt | default dict }}
+{{- if and $.Values.mqttUser.create $mqtt.secretName }}
+{{- fail (printf "Remove connections.mqtt.secretName from routine %q. With mqttUser.create, core names the Secret." .name) }}
+{{- end }}
+{{- if and (not $.Values.mqttUser.create) $mqtt.rotation }}
+{{- fail (printf "Remove connections.mqtt.rotation from routine %q, or set mqttUser.create to true." .name) }}
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -45,7 +52,6 @@ spec:
                 fieldRef:
                   fieldPath: metadata.namespace
             {{- if hasKey $connections "mqtt" }}
-            {{- $mqtt := $connections.mqtt | default dict }}
             - name: AUTOMATION_MQTT
               value: {{ dict "subscribe" ($mqtt.subscribe | default list) "publish" ($mqtt.publish | default list) | toJson | quote }}
             {{- end }}
@@ -83,7 +89,7 @@ spec:
         # Optional, so the pod starts before the credential exists.
         - name: mqtt
           secret:
-            secretName: mqtt-user-{{ .name }}
+            secretName: {{ $mqtt.secretName | default (printf "mqtt-user-%s" .name) | quote }}
             defaultMode: 0440
             optional: true
         {{- end }}

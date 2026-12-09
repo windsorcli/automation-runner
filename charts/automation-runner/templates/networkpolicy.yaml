@@ -30,14 +30,20 @@ spec:
           protocol: TCP
     {{- if hasKey (.connections | default dict) "mqtt" }}
     - to:
+        {{- if $.Values.mqtt.egress.to }}
+        {{- toYaml $.Values.mqtt.egress.to | nindent 8 }}
+        {{- else if $.Values.mqttUser.create }}
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: system-mqtt
           podSelector:
             matchLabels:
               app.kubernetes.io/name: mosquitto
+        {{- else }}
+        {{- fail "Set mqtt.egress.to to the NetworkPolicy peers of your broker, or set mqttUser.create to true." }}
+        {{- end }}
       ports:
-        - port: 1883
+        - port: {{ $.Values.mqtt.egress.port | int }}
           protocol: TCP
     {{- end }}
 {{- end }}

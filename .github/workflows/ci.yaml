@@ -182,9 +182,11 @@ jobs:
 
       - name: Lint and render
         run: |
-          helm lint --strict charts/automation-runner -f charts/automation-runner/ci/values.yaml
-          helm template automation-runner charts/automation-runner --namespace automations \
-            -f charts/automation-runner/ci/values.yaml > rendered.yaml
+          for values in values core-values; do
+            helm lint --strict charts/automation-runner -f "charts/automation-runner/ci/$values.yaml"
+            helm template automation-runner charts/automation-runner --namespace automations \
+              -f "charts/automation-runner/ci/$values.yaml" > "rendered-$values.yaml"
+          done
           # The test container runs as another user and creates this directory.
           mkdir -m 777 charts/automation-runner/tests/__snapshot__
 
@@ -199,4 +201,4 @@ jobs:
       - name: Validate manifests
         uses: docker://ghcr.io/yannh/kubeconform:v0.8.0@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e
         with:
-          args: -strict -summary -skip MQTTUser rendered.yaml
+          args: -strict -summary -skip MQTTUser rendered-values.yaml rendered-core-values.yaml
