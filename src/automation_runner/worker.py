@@ -18,6 +18,7 @@ from automation_runner import config as configuration
 from automation_runner import logs, mqtt, topics, triggers
 from automation_runner.config import Config
 from automation_runner.connection import Connection, Delivery
+from automation_runner.ha_connection import HomeAssistantConnection
 from automation_runner.status import Status
 
 HEARTBEAT_SECONDS = 1.0
@@ -85,6 +86,7 @@ class Worker:
         self.busy = False
         self.pending: set[triggers.Timer] = set()
         self.connection: Connection | None = None
+        self.home_assistant: HomeAssistantConnection | None = None
         if config.mqtt:
             self.connection = Connection(
                 config, config.mqtt, self.status, self._deliver, lambda _: self._update_ready()
@@ -92,13 +94,20 @@ class Worker:
         triggers.current = triggers.Registry(config.mqtt.subscribe if config.mqtt else None)
         if self.connection:
             triggers.current.publisher = self.connection.publish
+        if config.home_assistant:
+            self.home_assistant = HomeAssistantConnection(
+                config, config.home_assistant, lambda _: self._update_ready()
+            )
+            triggers.current.home_assistant_session = self.home_assistant
 
     def stop(self) -> None:
         """Ask the worker to run `teardown` and exit."""
         self.stopping.set()
 
     def _update_ready(self) -> None:
-        connected = self.connection is None or self.connection.connected.is_set()
+        connected = (self.connection is None or self.connection.connected.is_set()) and (
+            self.home_assistant is None or self.home_assistant.connected.is_set()
+        )
         if self.started and connected and not self.stopping.is_set():
             self.marker.parent.mkdir(parents=True, exist_ok=True)
             self.marker.touch()
@@ -212,6 +221,8 @@ class Worker:
             return
         if self.connection:
             await self.connection.connected.wait()
+        if self.home_assistant:
+            await self.home_assistant.connected.wait()
         setup = getattr(module, "setup", None)
         if setup:
             await self._set_up(setup)
@@ -259,6 +270,8 @@ class Worker:
         tasks = [asyncio.create_task(self._dispatch())]
         if self.connection:
             tasks.append(asyncio.create_task(self.connection.run()))
+        if self.home_assistant:
+            tasks.append(asyncio.create_task(self.home_assistant.run()))
         for task in tasks:
             task.add_done_callback(self._stop_on_failure)
         beat = asyncio.create_task(self._beat())
@@ -269,11 +282,12 @@ class Worker:
         await self._teardown()
         if self.connection:
             self.connection.close()
+        if self.home_assistant:
+            self.home_assistant.close()
         for task in tasks:
             if task.done() and not task.cancelled():
                 task.result()
-        if self.connection:
-            await tasks[1]
+        await asyncio.gather(*tasks[1:])
 
 
 async def _run(config: Config) -> None:
