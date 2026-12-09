@@ -23,6 +23,7 @@ PUBLISH_RATE = 10.0
 PUBLISH_BURST = 50
 _CONNECT_WAIT_SECONDS = 10.0
 _MAX_RETRY_SECONDS = 30.0
+_STABLE_SECONDS = 60.0
 
 logger = logging.getLogger("runtime")
 
@@ -267,9 +268,10 @@ class Connection:
         """Keep the session up until `close` is called."""
         delay = 1.0
         while not self._closing.is_set():
+            connected_at: float | None = None
             try:
                 async with self._new_client() as client:
-                    delay = 1.0
+                    connected_at = time.monotonic()
                     await self._serve(client)
             except FileNotFoundError as error:
                 logger.warning("waiting for the MQTT Secret: %s is missing", error.filename)
@@ -277,6 +279,8 @@ class Connection:
                 logger.warning("MQTT connection failed: %s", error)
             finally:
                 self._client = None
+            if connected_at is not None and time.monotonic() - connected_at >= _STABLE_SECONDS:
+                delay = 1.0
             with contextlib.suppress(TimeoutError):
                 async with asyncio.timeout(delay):
                     await self._closing.wait()

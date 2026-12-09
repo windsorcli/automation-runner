@@ -1,8 +1,10 @@
 import asyncio
+import contextlib
 import json
 from pathlib import Path
 from typing import Any
 
+import aiomqtt
 import pytest
 
 from automation_runner.config import Config
@@ -96,6 +98,31 @@ def test_reads_the_secret_files(tmp_path: Path) -> None:
     for name, value in {"host": "broker", "port": "1883", "username": "u", "password": "p"}.items():
         (tmp_path / name).write_text(value)
     assert Credentials.read(tmp_path) == Credentials("broker", 1883, "u", "p")
+
+
+def test_a_session_that_fails_at_once_does_not_reset_the_backoff(config: Config) -> None:
+    async def run() -> int:
+        assert config.mqtt
+        connection = Connection(
+            config, config.mqtt, Status("hash", "1"), lambda _: None, lambda _: None
+        )
+        attempts = 0
+
+        async def serve(client: object) -> None:
+            nonlocal attempts
+            attempts += 1
+            raise aiomqtt.MqttError("subscribe failed")
+
+        connection._new_client = lambda: contextlib.nullcontext()  # type: ignore
+        connection._serve = serve  # type: ignore[method-assign]
+        running = asyncio.create_task(connection.run())
+        # Attempts at 0 s and 1 s; the next one is at 3 s.
+        await asyncio.sleep(2.5)
+        connection.close()
+        await running
+        return attempts
+
+    assert asyncio.run(run()) == 2
 
 
 def test_status_holds_the_error_class_only() -> None:
