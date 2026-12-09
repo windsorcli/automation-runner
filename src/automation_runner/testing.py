@@ -1,0 +1,199 @@
+"""Run a routine on this machine with a fake MQTT connection."""
+
+import argparse
+import asyncio
+import json
+import logging
+import os
+import sys
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from automation_runner import logs, mqtt, topics, triggers
+from automation_runner.config import Config, ConfigError, MqttAccess
+from automation_runner.connection import encode
+from automation_runner.worker import load_entry, parse_payload
+
+
+@dataclass(frozen=True)
+class Message:
+    """A test event: an MQTT message that arrives at the routine."""
+
+    topic: str
+    payload: str | bytes
+    retained: bool = False
+
+
+@dataclass(frozen=True)
+class Fire:
+    """A test event: a fire of the interval or cron handler with this function name."""
+
+    handler: str
+
+
+@dataclass(frozen=True)
+class Published:
+    """A message that the routine published."""
+
+    topic: str
+    raw: bytes
+    retain: bool
+    accepted: bool
+
+    @property
+    def payload(self) -> Any:
+        """The parsed payload, as a handler would get it."""
+        return parse_payload(self.raw)
+
+
+@dataclass
+class Result:
+    """What a test run did."""
+
+    published: list[Published] = field(default_factory=list)
+    errors: list[BaseException] = field(default_factory=list)
+
+
+class Recorder:
+    """Stands in for the broker connection and keeps every publish."""
+
+    def __init__(self, identity: str, publish: tuple[str, ...] | None, result: Result) -> None:
+        """Check publishes against `publish`, or accept any valid topic when it is None."""
+        self.identity = identity
+        self.allowed = publish
+        self.result = result
+
+    async def publish(self, topic: str, payload: Any, retain: bool) -> bool:
+        """Record the message and tell whether the real runtime would send it."""
+        own = topics.covers(self.identity, topic) or topics.covers(f"{self.identity}/#", topic)
+        accepted = topics.is_valid_topic(topic) and (
+            self.allowed is None or own or any(topics.covers(g, topic) for g in self.allowed)
+        )
+        if retain and not own and self.allowed is not None:
+            accepted = False
+        self.result.published.append(Published(topic, encode(payload), retain, accepted))
+        return accepted
+
+
+async def _call(function: Any, result: Result, *args: object) -> None:
+    try:
+        await function(*args)
+    except Exception as error:  # noqa: BLE001
+        result.errors.append(error)
+
+
+async def _run(config: Config, events: Sequence[Message | Fire], result: Result) -> None:
+    module = load_entry(config)
+    setup = getattr(module, "setup", None)
+    if setup:
+        await _call(setup, result)
+    for event in events:
+        if isinstance(event, Fire):
+            timers = [t for t in triggers.current.timers if t.handler.__name__ == event.handler]
+            if not timers:
+                raise LookupError(f"no every() or cron() handler named {event.handler!r}")
+            tick = triggers.TimeEvent(datetime.now(config.zone))
+            for timer in timers:
+                await _call(timer.handler, result, tick)
+            continue
+        raw = event.payload if isinstance(event.payload, bytes) else event.payload.encode()
+        message = mqtt.Message(event.topic, parse_payload(raw), raw, event.retained)
+        for subscription in list(triggers.current.subscriptions):
+            if topics.matches(subscription.topic_filter, event.topic) and (
+                subscription.retained or not event.retained
+            ):
+                await _call(subscription.handler, result, message)
+    teardown = getattr(module, "teardown", None)
+    if teardown:
+        await _call(teardown, result)
+
+
+def run_routine(
+    routine: Path,
+    events: Sequence[Message | Fire],
+    *,
+    subscribe: Sequence[str] = ("#",),
+    publish: Sequence[str] | None = None,
+    namespace: str = "automations",
+    zone: str = "UTC",
+) -> Result:
+    """Run `setup`, deliver each event in order, then run `teardown`.
+
+    `subscribe` limits `mqtt.on` filters like the declared subscribe filters of a
+    deployment. When `publish` is set, a publish outside it and outside the
+    routine's own topics is recorded with `accepted` false and returns False.
+    A handler error is collected in `Result.errors` and the run continues.
+    """
+    routine = routine.resolve()
+    config = Config(
+        routine=routine.stem,
+        mqtt=MqttAccess(tuple(subscribe), tuple(publish or ())),
+        code_dir=routine.parent,
+        secret_dir=routine.parent,
+        zone=ZoneInfo(zone),
+        log_level="INFO",
+        version="test",
+        namespace=namespace,
+    )
+    result = Result()
+    previous = triggers.current
+    triggers.current = triggers.Registry(config.mqtt.subscribe if config.mqtt else None)
+    recorder = Recorder(config.identity, None if publish is None else tuple(publish), result)
+    triggers.current.publisher = recorder.publish
+    try:
+        asyncio.run(_run(config, events, result))
+    finally:
+        triggers.current = previous
+    return result
+
+
+def main(argv: Sequence[str]) -> int:
+    """Run a routine file against test events and print what it publishes."""
+    parser = argparse.ArgumentParser(
+        prog="python -m automation_runner test",
+        description="Run a routine with no broker. Prints each publish as a JSON line.",
+    )
+    parser.add_argument("routine", type=Path, help="the routine file, for example hall-lights.py")
+    parser.add_argument(
+        "--message",
+        nargs=2,
+        action="append",
+        default=[],
+        metavar=("TOPIC", "PAYLOAD"),
+        help="deliver an MQTT message; repeat for more",
+    )
+    parser.add_argument("--fire", action="append", default=[], metavar="HANDLER")
+    parser.add_argument("--subscribe", action="append", metavar="FILTER")
+    parser.add_argument("--publish", action="append", metavar="FILTER")
+    args = parser.parse_args(argv)
+    events: list[Message | Fire] = [Message(t, p) for t, p in args.message]
+    events += [Fire(name) for name in args.fire]
+    logs.configure(args.routine.stem, "DEBUG", sys.stderr)
+    logging.getLogger("asyncio").setLevel(logging.INFO)
+    try:
+        result = run_routine(
+            args.routine,
+            events,
+            subscribe=args.subscribe or ("#",),
+            publish=args.publish,
+            zone=os.environ.get("TZ") or "UTC",
+        )
+    except (ConfigError, triggers.RegistrationError, LookupError, OSError, ImportError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    for item in result.published:
+        line: dict[str, object] = {
+            "topic": item.topic,
+            "payload": item.payload,
+            "retain": item.retain,
+        }
+        if not item.accepted:
+            line["refused"] = True
+        print(json.dumps(line))
+    for failure in result.errors:
+        logs.log.error("handler raised %s", type(failure).__name__, exc_info=failure)
+    return 1 if result.errors else 0

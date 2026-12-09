@@ -120,6 +120,31 @@ then logs the error with its stack trace and sets the status to `error`.
 A handler can instead catch `mqtt.PublishError` to try again later or to
 send a different message.
 
+### Test a routine on your machine
+
+`python -m automation_runner test` runs a routine file with no broker and no
+cluster. It runs `setup`, delivers each test event, runs `teardown`, and
+prints each publish as a JSON line. The exit code is 1 if a handler raised.
+Run it from a clone after `uv sync --frozen`:
+
+```bash
+PYTHONPATH=src uv run python -m automation_runner test hall-lights.py \
+  --message lutron2mqtt/hall/dimmer/action '{"action": "press"}'
+```
+
+```json
+{"topic": "zigbee2mqtt/hall_light/set", "payload": {"brightness_step": -40}, "retain": false}
+```
+
+`--fire <function>` fires the `every` or `cron` handler with that function
+name, for example `--fire lights_off`. Messages go first, then fires.
+`--subscribe` and `--publish` repeat, and apply the filters of the
+deployment: a publish outside `--publish` and the routine's own topics
+prints with `"refused": true`. Without them, the run accepts any valid topic.
+
+In a pytest test, call `automation_runner.testing.run_routine(path, events)`.
+It returns `Result.published` and `Result.errors`.
+
 ## What the runtime does
 
 The MQTT client ID is `<namespace>-<routine>`, and the same name is the root of
