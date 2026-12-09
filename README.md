@@ -3,7 +3,9 @@
 A Python runtime and Helm chart that run small user routines. A routine
 reacts to MQTT messages and publishes commands.
 
-The repo has no release yet.
+The current release is v0.1.0. It publishes the image
+`ghcr.io/windsorcli/automation-runner-python:0.1.0` and the chart
+`oci://ghcr.io/windsorcli/charts/automation-runner` at version `0.1.0`.
 
 ## Install the chart
 
@@ -12,11 +14,11 @@ A release publishes the chart to
 `ghcr.io/windsorcli/automation-runner-python`. The chart sets the digest of
 the image from the same release. Read the
 [chart requirements](charts/automation-runner/README.md#requirements), then
-install a version:
+install a version, such as `0.1.0`:
 
 ```bash
 helm install automations oci://ghcr.io/windsorcli/charts/automation-runner \
-  --version <version> --namespace automations --values values.yaml
+  --version 0.1.0 --namespace automations --values values.yaml
 ```
 
 ### Verify the signatures
