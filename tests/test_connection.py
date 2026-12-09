@@ -186,7 +186,9 @@ def test_status_holds_the_error_class_only() -> None:
     status = Status("abc", "1.2.3")
     status.failed("KeyError")
     status.running()
-    assert json.loads(status.payload()) == {
+    body = json.loads(status.payload())
+    assert body.pop("last_error")["class"] == "KeyError"
+    assert body == {
         "state": "error",
         "error": {"class": "KeyError", "handler": None},
         "restart": None,

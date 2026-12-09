@@ -171,13 +171,21 @@ The runtime publishes a retained message to
 `<namespace>-<routine>/status`:
 
 ```json
-{"state": "running", "error": null, "restart": null, "code_sha256": "…", "runtime": "python", "version": "…"}
+{"state": "running", "error": null, "last_error": null, "restart": null, "code_sha256": "…", "runtime": "python", "version": "…"}
 ```
 
 `state` is `starting`, `running`, `error` or `offline`. `offline` means that
-the process has no broker connection. `error` holds the error class and the
-handler name. An `error` state stays until the process restarts, or until
-`setup` succeeds on a later try. `restart` is `unresponsive` when the process
+the process has no broker connection. The state is `error` while the last run
+of a handler failed. It returns to `running` (or `starting`, before the routine
+is ready) when any handler run succeeds. `error` holds the class and the
+handler name of the failure that causes the `error` state, and is `null` in
+any other state. A failure outside a handler, such as a refused subscription,
+keeps the `error` state until the process restarts.
+
+`last_error` holds the class, the handler name, and the UTC `time` of the most
+recent failure. It stays after the routine recovers, so a monitor can tell a
+past error from a current one. It is `null` after a restart, because the new
+process has not seen an error. `restart` is `unresponsive` when the process
 replaces one that stopped responding, and `null` otherwise.
 
 Logs are JSON lines on stdout. A stack trace does not include the

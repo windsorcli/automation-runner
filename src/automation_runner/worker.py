@@ -119,6 +119,7 @@ class Worker:
         source = logs.trigger_name.set(trigger)
         try:
             await function(*args)
+            self.status.succeeded()
             return True
         except (Exception, asyncio.CancelledError) as error:
             # A cancel of this task passes; one from inside the handler is its error.
@@ -196,7 +197,6 @@ class Worker:
             if ok:
                 return
             await self._discard(delay)
-            self.status.recovered()
             delay = min(delay * 2, _MAX_SETUP_RETRY_SECONDS)
 
     async def _dispatch(self) -> None:
