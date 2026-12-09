@@ -9,6 +9,9 @@ RUN uv export --frozen --no-dev --no-emit-project -o requirements.txt \
 COPY src/ /app/
 
 FROM gcr.io/distroless/python3-debian13:nonroot@sha256:72de1dda9d4c52c370e2ef2d93c28e3e1a8193c92058b7dfa42bace38a83d114
-ENV PYTHONPATH=/app/deps:/app PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+ARG VERSION=0.0.0
+ENV PYTHONPATH=/app/deps:/app PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
+    AUTOMATION_RUNNER_VERSION=${VERSION}
 COPY --from=builder /app /app
-USER nonroot
+USER 65532:65532
+ENTRYPOINT ["/usr/bin/python3", "-m", "automation_runner"]
