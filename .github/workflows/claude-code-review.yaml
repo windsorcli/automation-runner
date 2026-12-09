@@ -56,7 +56,7 @@ jobs:
         run: git fetch --depth=1 origin ${{ github.base_ref }}
 
       # A push re-reviews only when it adds the first diff to a PR whose
-      # previous head had none. Other pushes keep the existing review.
+      # previous head had none. A diff error also reviews.
       - name: Decide whether to review
         id: gate
         env:
@@ -66,13 +66,14 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           run=true
-          if [ "$ACTION" = synchronize ]; then
-            run=false
-            if ! git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
-              run=true
-            elif git diff --quiet "origin/$BASE_REF...$BEFORE_SHA" &&
-                 ! git diff --quiet "origin/$BASE_REF...$HEAD_SHA"; then
-              run=true
+          if [ "$ACTION" = synchronize ] && git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=2147483647 origin "$BASE_REF"
+            before=0
+            git diff --quiet "origin/$BASE_REF...$BEFORE_SHA" || before=$?
+            if [ "$before" = 1 ]; then
+              run=false
+            elif [ "$before" = 0 ] && git diff --quiet "origin/$BASE_REF...$HEAD_SHA"; then
+              run=false
             fi
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
