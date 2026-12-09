@@ -40,6 +40,10 @@ spec:
           env:
             - name: AUTOMATION_ROUTINE
               value: {{ .name | quote }}
+            - name: AUTOMATION_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
             {{- if hasKey $connections "mqtt" }}
             {{- $mqtt := $connections.mqtt | default dict }}
             - name: AUTOMATION_MQTT

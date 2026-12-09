@@ -52,6 +52,10 @@ tests:
           value:
             - name: AUTOMATION_ROUTINE
               value: pico-dimmer
+            - name: AUTOMATION_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
             - name: AUTOMATION_MQTT
               value: '{"publish":["zigbee2mqtt/hall_light/set"],"subscribe":["lutron2mqtt/+/+/action"]}'
             - name: TZ
@@ -85,7 +89,7 @@ tests:
           count: 2
       - lengthEqual:
           path: spec.template.spec.containers[0].env
-          count: 2
+          count: 3
 
   - it: fails when the image has no digest
     set:
