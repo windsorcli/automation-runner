@@ -41,6 +41,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - id: base
+        uses: ./.github/actions/build-base
+
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -58,6 +61,7 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           build-args: VERSION=${{ steps.version.outputs.value }}
+          build-contexts: runtime=${{ steps.base.outputs.context }}
           labels: ${{ steps.meta.outputs.labels }}
           outputs: type=oci,dest=${{ runner.temp }}/release/image.tar
 
@@ -74,7 +78,6 @@ jobs:
           input: ${{ runner.temp }}/amd64.tar
           severity: HIGH,CRITICAL
           ignore-unfixed: true
-          trivyignores: .trivyignore.yaml
           exit-code: '1'
 
       - name: Scan the arm64 image
@@ -83,7 +86,6 @@ jobs:
           input: ${{ runner.temp }}/arm64.tar
           severity: HIGH,CRITICAL
           ignore-unfixed: true
-          trivyignores: .trivyignore.yaml
           exit-code: '1'
 
       - name: Package the chart
