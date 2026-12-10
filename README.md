@@ -290,7 +290,14 @@ If neither is available, pytest skips them. On Ubuntu, AppArmor stops the
 packaged `/usr/sbin/mosquitto` from reading the test config. Put a copy of
 the program earlier in `PATH`.
 
-Build the image with `docker build -t automation-runner-python .`.
+Build the image with the runtime base from `base/apko.lock.json`. The
+Dockerfile has no default for the `runtime` stage, so a plain `docker build`
+fails. This command needs apko:
+
+```bash
+docker buildx build -t automation-runner-python \
+  --build-context "runtime=$(scripts/build-base.sh "$(mktemp -d)")" .
+```
 
 To test the release workflow, run it by hand with
 `gh workflow run release.yaml --ref <branch>`. A manual run builds, scans and

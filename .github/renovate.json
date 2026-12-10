@@ -29,7 +29,7 @@
       ]
     },
     {
-      "description": "Hold the builder on Python 3.13 to match the distroless runtime",
+      "description": "Hold the builder on Python 3.13 to match the Wolfi python-3.13 package in base/apko.yaml",
       "matchPackageNames": [
         "python"
       ],

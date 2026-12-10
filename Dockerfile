@@ -8,7 +8,9 @@ RUN uv export --frozen --no-dev --no-emit-project -o requirements.txt \
  && uv pip install --require-hashes --no-deps --python /usr/local/bin/python --target /app/deps -r requirements.txt
 COPY src/ /app/
 
-FROM gcr.io/distroless/python3-debian13:nonroot@sha256:ea9e345788506e3b546f48ac256f461ab4c98bd08360878ae27fb1ec500304f0
+# The runtime context is the base from scripts/build-base.sh.
+# hadolint ignore=DL3006
+FROM runtime
 ARG VERSION=0.0.0
 ENV PYTHONPATH=/app/deps:/app PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     AUTOMATION_RUNNER_VERSION=${VERSION}

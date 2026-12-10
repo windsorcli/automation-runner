@@ -1,0 +1,29 @@
+name: Build the runtime base
+description: Install apko, then build the runtime base from base/apko.lock.json into an OCI layout.
+
+outputs:
+  context:
+    description: The value for the runtime build context of the Dockerfile.
+    value: ${{ steps.build.outputs.context }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install apko
+      shell: bash
+      env:
+        # Change the version and the checksum together.
+        APKO_VERSION: v1.5.7
+        APKO_SHA256: dcc9939ed8d7385483d93b1e2170e17cc7c591a45e6594cd53c79a5b4acf1b5d
+      run: |
+        cd "$(mktemp -d)"
+        asset="apko_${APKO_VERSION#v}_linux_amd64.tar.gz"
+        curl -fsSLO "https://github.com/chainguard-dev/apko/releases/download/${APKO_VERSION}/${asset}"
+        echo "$APKO_SHA256  $asset" | sha256sum --check --strict
+        tar xzf "$asset"
+        sudo install -m 0755 "${asset%.tar.gz}/apko" /usr/local/bin/apko
+
+    - name: Build the base
+      id: build
+      shell: bash
+      run: echo "context=$(scripts/build-base.sh "$RUNNER_TEMP/base")" >> "$GITHUB_OUTPUT"
