@@ -41,6 +41,15 @@ jobs:
           pip install yamllint
           yamllint .
 
+      - name: Check the base lock matches its config
+        run: |
+          want="sha256-$(openssl dgst -sha256 -binary base/apko.yaml | base64)"
+          have="$(jq -r .config.checksum base/apko.lock.json)"
+          if [ "$want" != "$have" ]; then
+            echo "::error file=base/apko.lock.json::The lock records $have but base/apko.yaml is $want. Run: apko lock base/apko.yaml --output base/apko.lock.json"
+            exit 1
+          fi
+
       - name: Run shellcheck
         run: |
           sudo apt-get install -y shellcheck

@@ -1,6 +1,11 @@
 name: Build the runtime base
 description: Install apko, then build the runtime base from base/apko.lock.json into an OCI layout.
 
+inputs:
+  build:
+    description: Set to "false" to install apko without building the base.
+    default: "true"
+
 outputs:
   context:
     description: The value for the runtime build context of the Dockerfile.
@@ -25,5 +30,6 @@ runs:
 
     - name: Build the base
       id: build
+      if: inputs.build == 'true'
       shell: bash
       run: echo "context=$(scripts/build-base.sh "$RUNNER_TEMP/base")" >> "$GITHUB_OUTPUT"
