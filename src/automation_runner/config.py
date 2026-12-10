@@ -13,6 +13,9 @@ from automation_runner import topics
 _NAME = re.compile(r"[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?")
 _NAMESPACE = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 _LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
+_SERVICE = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
+_MAX_SERVICES = 64
+_MAX_ENTITIES = 256
 
 
 class ConfigError(Exception):
@@ -25,6 +28,14 @@ class MqttAccess:
 
     subscribe: tuple[str, ...]
     publish: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class HomeAssistantAccess:
+    """The declared Home Assistant services and entities of a routine."""
+
+    services: frozenset[str]
+    entities: frozenset[str]
 
 
 @dataclass(frozen=True)
@@ -42,6 +53,8 @@ class Config:
     mqtt_tls: bool = False
     mqtt_ca_file: Path | None = None
     mqtt_port: int | None = None
+    home_assistant: HomeAssistantAccess | None = None
+    home_assistant_secret_dir: Path = Path("/etc/automation/home-assistant")
 
     @property
     def identity(self) -> str:
@@ -81,6 +94,34 @@ def _mqtt_access(text: str | None) -> MqttAccess | None:
     if not isinstance(access, dict):
         raise ConfigError("AUTOMATION_MQTT must be a JSON object")
     return MqttAccess(_filters(access, "subscribe"), _filters(access, "publish"))
+
+
+def _ids(access: dict[str, object], key: str, limit: int) -> frozenset[str]:
+    values = access.get(key) or []
+    if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
+        raise ConfigError(f"AUTOMATION_HOME_ASSISTANT {key} must be a list of strings")
+    if len(values) > limit:
+        raise ConfigError(f"AUTOMATION_HOME_ASSISTANT {key} has more than {limit} items")
+    for value in values:
+        if not _SERVICE.fullmatch(value):
+            raise ConfigError(f"AUTOMATION_HOME_ASSISTANT {key} has an invalid item: {value!r}")
+    return frozenset(values)
+
+
+def _home_assistant_access(text: str | None) -> HomeAssistantAccess | None:
+    if not text:
+        return None
+    try:
+        access = json.loads(text)
+    except json.JSONDecodeError as error:
+        raise ConfigError("AUTOMATION_HOME_ASSISTANT is not JSON") from error
+    if access is None:
+        return None
+    if not isinstance(access, dict):
+        raise ConfigError("AUTOMATION_HOME_ASSISTANT must be a JSON object")
+    return HomeAssistantAccess(
+        _ids(access, "services", _MAX_SERVICES), _ids(access, "entities", _MAX_ENTITIES)
+    )
 
 
 def _flag(env: Mapping[str, str], name: str) -> bool:
@@ -130,4 +171,8 @@ def load(env: Mapping[str, str] = os.environ) -> Config:
         mqtt_tls=tls,
         mqtt_ca_file=Path(ca_file) if ca_file else None,
         mqtt_port=_port(env.get("AUTOMATION_MQTT_PORT")),
+        home_assistant=_home_assistant_access(env.get("AUTOMATION_HOME_ASSISTANT")),
+        home_assistant_secret_dir=Path(
+            env.get("AUTOMATION_HOME_ASSISTANT_SECRET_DIR", "/etc/automation/home-assistant")
+        ),
     )

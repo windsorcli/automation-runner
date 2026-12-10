@@ -20,6 +20,17 @@ mqtt:
       configMap: ""
       key: ca.crt
 
+homeAssistantUser:
+  # Creates a windsorcli/core HomeAssistantUser for each routine that uses Home Assistant.
+  create: false
+
+homeAssistant:
+  egress:
+    # NetworkPolicy peers of Home Assistant. Required unless homeAssistantUser.create is true.
+    to: []
+    # Port that Home Assistant listens on.
+    port: 8123
+
 images:
   python:
     repository: ghcr.io/windsorcli/automation-runner-python

@@ -9,7 +9,7 @@ tests:
   - it: runs one replica of each routine and never two together
     asserts:
       - hasDocuments:
-          count: 2
+          count: 3
       - equal:
           path: spec.replicas
           value: 1
@@ -332,3 +332,62 @@ tests:
               memory: 134217728
     asserts:
       - failedTemplate: {}
+
+  - it: passes the Home Assistant access and mounts the Secret
+    documentIndex: 2
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[2]
+          value:
+            name: AUTOMATION_HOME_ASSISTANT
+            value: '{"entities":["light.porch"],"services":["light.turn_on","light.turn_off"]}'
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: home-assistant
+            mountPath: /etc/automation/home-assistant
+            readOnly: true
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: home-assistant
+            secret:
+              secretName: home-assistant-user-porch-light
+              defaultMode: 288
+              optional: true
+
+  - it: names the Secret from secretName when homeAssistantUser.create is false
+    documentIndex: 0
+    set:
+      routines:
+        - name: porch-light
+          connections:
+            home-assistant:
+              secretName: ha-login
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes[1].secret.secretName
+          value: ha-login
+
+  - it: rejects secretName with homeAssistantUser.create
+    set:
+      homeAssistantUser.create: true
+      routines:
+        - name: porch-light
+          connections:
+            home-assistant:
+              secretName: ha-login
+    asserts:
+      - failedTemplate:
+          errorPattern: Remove connections.home-assistant.secretName
+
+  - it: rejects rotation without a HomeAssistantUser
+    set:
+      routines:
+        - name: porch-light
+          connections:
+            home-assistant:
+              rotation: "1"
+    asserts:
+      - failedTemplate:
+          errorPattern: Remove connections.home-assistant.rotation

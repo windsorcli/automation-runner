@@ -46,4 +46,22 @@ spec:
         - port: {{ include "automation-runner.mqttPort" $ }}
           protocol: TCP
     {{- end }}
+    {{- if hasKey (.connections | default dict) "home-assistant" }}
+    - to:
+        {{- if $.Values.homeAssistant.egress.to }}
+        {{- toYaml $.Values.homeAssistant.egress.to | nindent 8 }}
+        {{- else if $.Values.homeAssistantUser.create }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: home-assistant
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: home-assistant
+        {{- else }}
+        {{- fail "Set homeAssistant.egress.to to the NetworkPolicy peers of Home Assistant, or set homeAssistantUser.create to true." }}
+        {{- end }}
+      ports:
+        - port: {{ $.Values.homeAssistant.egress.port }}
+          protocol: TCP
+    {{- end }}
 {{- end }}

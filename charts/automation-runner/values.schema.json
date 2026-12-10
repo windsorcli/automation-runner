@@ -16,6 +16,30 @@
         "create": {"type": "boolean"}
       }
     },
+    "homeAssistantUser": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "create": {"type": "boolean"}
+      }
+    },
+    "homeAssistant": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "egress": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "to": {
+              "type": "array",
+              "items": {"type": "object", "minProperties": 1}
+            },
+            "port": {"type": "integer", "minimum": 1, "maximum": 65535}
+          }
+        }
+      }
+    },
     "mqtt": {
       "type": "object",
       "additionalProperties": false,
@@ -82,7 +106,8 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "mqtt": {"$ref": "#/definitions/mqtt"}
+            "mqtt": {"$ref": "#/definitions/mqtt"},
+            "home-assistant": {"$ref": "#/definitions/homeAssistant"}
           }
         },
         "resources": {
@@ -132,6 +157,28 @@
           "type": "array",
           "maxItems": 63,
           "items": {"$ref": "#/definitions/topicFilter"}
+        },
+        "rotation": {"type": "string"},
+        "secretName": {
+          "type": "string",
+          "maxLength": 253,
+          "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"
+        }
+      }
+    },
+    "homeAssistant": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "services": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {"type": "string", "maxLength": 128, "pattern": "^[a-z0-9_]+\\.[a-z0-9_]+$"}
+        },
+        "entities": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {"type": "string", "maxLength": 128, "pattern": "^[a-z0-9_]+\\.[a-z0-9_]+$"}
         },
         "rotation": {"type": "string"},
         "secretName": {

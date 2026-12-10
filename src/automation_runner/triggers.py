@@ -52,6 +52,7 @@ class Registry:
 
     def __init__(self, subscribe: tuple[str, ...] | None = None) -> None:
         """Take the declared subscribe filters, or None without an MQTT connection."""
+        self.home_assistant_session: Any = None
         self.declared = subscribe
         self.subscriptions: list[Subscription] = []
         self.timers: list[Timer] = []

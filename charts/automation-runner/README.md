@@ -5,6 +5,7 @@ The chart runs each routine in its own pod. For each routine it makes:
 - a Deployment `automation-<routine>` with one replica and the strategy `Recreate`
 - a NetworkPolicy `automation-<routine>` that allows no ingress, and egress only to cluster DNS and the broker
 - an `MQTTUser` `<routine>`, when the routine has an MQTT connection and `mqttUser.create` is `true`
+- a `HomeAssistantUser` `<routine>`, when the routine has a `home-assistant` connection and `homeAssistantUser.create` is `true`
 
 The chart works with any MQTT broker. It can also get credentials from the MQTT add-on of [`windsorcli/core`](https://github.com/windsorcli/core).
 
@@ -102,6 +103,25 @@ With the `core` broker, `mqtt.tls.enabled` is sufficient:
 
 The pod starts before the CA ConfigMap exists and connects when the ConfigMap appears. It reads the CA before each connect, so a new CA needs no restart.
 
+## Connect a routine to Home Assistant
+
+Add a `home-assistant` connection to a routine. List the services that it can call and the entities that it can read or target:
+
+```yaml
+homeAssistantUser:
+  create: true
+routines:
+  - name: porch-light
+    connections:
+      home-assistant:
+        services: ["light.turn_on", "light.turn_off"]
+        entities: ["light.porch"]
+```
+
+With `homeAssistantUser.create`, the chart makes a `HomeAssistantUser` for each routine. Its access is `control` when `services` has items, and `read` otherwise. Core writes the Secret `home-assistant-user-<routine>` with the keys `type`, `url` and `token`, and the pod mounts it at `/etc/automation/home-assistant`. Without `create`, set `secretName` to a Secret that has the same keys.
+
+Egress goes to the pods with the label `app.kubernetes.io/name: home-assistant` in the namespace `home-assistant`, on port `8123`. Set `homeAssistant.egress.to` to other NetworkPolicy peers, and `homeAssistant.egress.port` to another port. Without `create`, `homeAssistant.egress.to` is required.
+
 ## Set resources for a routine
 
 A routine item can set `resources`. The chart starts from the value of `resources` and replaces each field that the routine sets, so the other routines keep the default. A routine that sets only `limits.memory` keeps the default CPU and memory requests:
@@ -138,6 +158,13 @@ The chart does not compare the values. If a routine sets `requests.memory` above
 | `mqtt.tls.enabled` | `false` | Connect with TLS and verify the broker. |
 | `mqtt.tls.ca.configMap` | none, `cluster-ca` with `mqttUser.create` | ConfigMap with the CA of the broker. Needs `mqtt.tls.enabled`. |
 | `mqtt.tls.ca.key` | `ca.crt` | Key of the CA in the ConfigMap. |
+| `routines[].connections.home-assistant.services` | `[]` | Services as `<domain>.<service>` that the routine can call. At most 64. |
+| `routines[].connections.home-assistant.entities` | `[]` | Entity IDs that the routine can read and target. At most 256. |
+| `routines[].connections.home-assistant.rotation` | none | Change this string to get a new token. Needs `homeAssistantUser.create`. |
+| `routines[].connections.home-assistant.secretName` | `home-assistant-user-<routine>` | Secret with the credential. Not allowed with `homeAssistantUser.create`. |
+| `homeAssistantUser.create` | `false` | Make a `HomeAssistantUser` for each routine that uses Home Assistant. |
+| `homeAssistant.egress.to` | `[]` | NetworkPolicy peers of Home Assistant. Required unless `homeAssistantUser.create` is `true`. |
+| `homeAssistant.egress.port` | `8123` | Port that Home Assistant listens on. |
 | `images.python.repository` | `ghcr.io/windsorcli/automation-runner-python` | Image of the runtime. |
 | `images.python.digest` | set by the release | The chart pulls the image by digest only. Set it when you install the chart from source. |
 | `timeZone` | `UTC` | Time zone of cron triggers, as an IANA name. |

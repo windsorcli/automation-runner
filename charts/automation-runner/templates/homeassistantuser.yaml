@@ -1,0 +1,30 @@
+{{- include "automation-runner.checkNames" . }}
+{{- if .Values.homeAssistantUser.create }}
+{{- range .Values.routines }}
+{{- if hasKey (.connections | default dict) "home-assistant" }}
+{{- $ha := index .connections "home-assistant" }}
+---
+apiVersion: homeassistant.windsorcli.dev/v1alpha1
+kind: HomeAssistantUser
+metadata:
+  name: {{ .name | quote }}
+  namespace: {{ $.Release.Namespace | quote }}
+  labels:
+    {{- include "automation-runner.labels" (dict "root" $ "name" .name) | nindent 4 }}
+  {{- with $ha.rotation }}
+  annotations:
+    homeassistant.windsorcli.dev/rotate: {{ . | quote }}
+  {{- end }}
+spec:
+  access: {{ ternary "control" "read" (not (empty $ha.services)) }}
+  {{- with $ha.services }}
+  services:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with $ha.entities }}
+  entities:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

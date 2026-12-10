@@ -110,3 +110,50 @@ tests:
       - equal:
           path: spec.egress[1].ports[0].port
           value: 8885
+
+  - it: allows Home Assistant on the configured port
+    documentIndex: 2
+    asserts:
+      - equal:
+          path: metadata.name
+          value: automation-porch-light
+      - lengthEqual:
+          path: spec.egress
+          count: 2
+      - equal:
+          path: spec.egress[1]
+          value:
+            to:
+              - ipBlock:
+                  cidr: 192.0.2.20/32
+            ports:
+              - port: 8123
+                protocol: TCP
+
+  - it: allows the core Home Assistant when homeAssistantUser.create is true
+    documentIndex: 2
+    values:
+      - ../ci/core-values.yaml
+    set:
+      homeAssistant.egress.to: []
+    asserts:
+      - equal:
+          path: spec.egress[1]
+          value:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: home-assistant
+                podSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: home-assistant
+            ports:
+              - port: 8123
+                protocol: TCP
+
+  - it: fails with no Home Assistant peers and no claim
+    set:
+      homeAssistant.egress.to: []
+    asserts:
+      - failedTemplate:
+          errorPattern: homeAssistant.egress.to

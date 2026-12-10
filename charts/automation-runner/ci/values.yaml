@@ -6,6 +6,11 @@ mqtt:
     to:
       - ipBlock:
           cidr: 192.0.2.10/32
+homeAssistant:
+  egress:
+    to:
+      - ipBlock:
+          cidr: 192.0.2.20/32
 routines:
   - name: pico-dimmer
     connections:
@@ -13,3 +18,8 @@ routines:
         subscribe: ["lutron2mqtt/+/+/action"]
         publish: ["zigbee2mqtt/hall_light/set"]
   - name: nightly
+  - name: porch-light
+    connections:
+      home-assistant:
+        services: ["light.turn_on", "light.turn_off"]
+        entities: ["light.porch"]
