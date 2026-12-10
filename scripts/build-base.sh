@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the runtime base from base/apko.lock.json into an OCI layout in <dir> and prints the Dockerfile build context.
+# Builds the apko base into an OCI layout in <dir>; prints the runtime build context.
 #
 #   scripts/build-base.sh <dir>
 #   docker buildx build --build-context "runtime=$(scripts/build-base.sh <dir>)" .

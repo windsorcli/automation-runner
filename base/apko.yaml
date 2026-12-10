@@ -1,4 +1,4 @@
-# Runtime base for the release image. Run `apko lock base/apko.yaml --output base/apko.lock.json` after each change.
+# Runtime base. After a change, run: apko lock base/apko.yaml --output base/apko.lock.json
 
 contents:
   keyring:
