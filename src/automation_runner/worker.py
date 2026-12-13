@@ -17,12 +17,13 @@ from typing import Any
 
 from automation_runner import config as configuration
 from automation_runner import logs, mqtt, topics, triggers, waits
-from automation_runner.config import Config
+from automation_runner.config import Config, HttpAccess
 from automation_runner.connection import Connection, Delivery
 from automation_runner.ha_connection import HomeAssistantConnection, StateChange
 from automation_runner.http_connection import Session
 from automation_runner.state import Store
 from automation_runner.status import Status
+from automation_runner.weather_connection import Service
 
 HEARTBEAT_SECONDS = 1.0
 DEVICE_LIST_WAIT_SECONDS = 30.0
@@ -124,9 +125,12 @@ class Worker:
                 on_state=self.queue.put_nowait,
             )
             triggers.current.home_assistant_session = self.home_assistant
-        if config.http:
-            self.http = Session(config.http, config.http_secret_dir)
+        if config.http or config.weather:
+            self.http = Session(config.http or HttpAccess(()), config.http_secret_dir)
             triggers.current.http_session = self.http
+        if config.weather and self.http:
+            triggers.current.weather = Service(self.http, config)
+        triggers.current.routine = config.routine
         triggers.current.enqueue = self.queue.put_nowait
 
     def stop(self) -> None:

@@ -4,7 +4,7 @@ The chart runs each routine in its own pod. For each routine it makes:
 
 - a Deployment `automation-<routine>` with one replica and the strategy `Recreate`
 - a NetworkPolicy `automation-<routine>` that allows no ingress, and egress only to cluster DNS and the connections of the routine
-- a `CiliumNetworkPolicy` `automation-<routine>`, when the routine has an `http` connection and `http.egress.policy` is `cilium`
+- a `CiliumNetworkPolicy` `automation-<routine>`, when the routine has an `http` or a `weather` connection and `http.egress.policy` is `cilium`
 - an `MQTTUser` `<routine>`, when the routine has an MQTT connection and `mqttUser.create` is `true`
 - a `HomeAssistantUser` `<routine>`, when the routine has a `home-assistant` connection and `homeAssistantUser.create` is `true`
 
@@ -16,7 +16,7 @@ The chart works with any MQTT broker. It can also get credentials from the MQTT 
 - A namespace for the release. The chart does not make it. The examples use `automations`.
 - A ConfigMap `automations-python` in that namespace, with one file `<routine>.py` for each routine.
 - DNS pods with the label `k8s-app: kube-dns` in `kube-system`.
-- Cilium, for a routine with an `http` connection, unless `http.egress.policy` is `public`.
+- Cilium, for a routine with an `http` or a `weather` connection, unless `http.egress.policy` is `public`.
 
 ## Use your own broker
 
@@ -157,6 +157,36 @@ A `header` names a Secret in the namespace of the release. The chart does not ma
 
 The public addresses exclude `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10`, `fc00::/7` and `fe80::/10`. A rule by name has limits: the owner of a host can point its name at any address, and a CDN host can share its address with other hosts.
 
+## Add the weather connection
+
+Add `weather: {}` to the connections of a routine:
+
+```yaml
+routines:
+  - name: blinds
+    connections:
+      weather: {}
+location:
+  latitude: "47.61"
+  longitude: "-122.33"
+```
+
+The chart allows egress to `api.open-meteo.com` on port 443, under the
+`http.egress.policy` rules in "Connect a routine to an external host". The routine does not list
+the host under `http`. The chart adds no duplicate rule when the routine also
+lists the host on port 443.
+
+The pod mounts the home location at `/etc/automation/location`, with the files
+`latitude` and `longitude`. Set `location.latitude` and `location.longitude`
+together to make the Secret `automations-location`, or set `location.secretName`
+to a Secret that you made with the keys `latitude` and `longitude`. The chart
+fails when you set both ways, or only one of the two numbers. The mount is
+optional: a routine with no location fails at `import weather`.
+
+The weather data is from [Open-Meteo.com](https://open-meteo.com/) under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The free API is for
+non-commercial use only. See the [Open-Meteo terms](https://open-meteo.com/en/terms).
+
 ## Give routines the rooms file
 
 The pod mounts the ConfigMap `home-rooms` in the namespace of the release at `/etc/automation/rooms`, and the runtime reads `rooms.yaml` from it. The mount is a folder, so the pod sees each change of the ConfigMap with no restart. The ConfigMap is optional: without it, routines find devices by the names that the bridges give.
@@ -209,6 +239,10 @@ The chart does not compare the values. If a routine sets `requests.memory` above
 | `routines[].connections.http[].header.name` | required with `header` | Name of the request header. Not allowed with `"*"`. |
 | `routines[].connections.http[].header.secretName` | required with `header` | Secret with the header value. |
 | `routines[].connections.http[].header.secretKey` | `value` | Key of the value in the Secret. |
+| `routines[].connections.weather` | none | Set to `{}` to allow egress to `api.open-meteo.com` on port 443 and to turn on the `weather` module. |
+| `location.secretName` | `""` | Secret with the keys `latitude` and `longitude`. Not allowed with the two numbers. |
+| `location.latitude` | `""` | Latitude of the home in decimal degrees. Set it with `location.longitude`. |
+| `location.longitude` | `""` | Longitude of the home in decimal degrees. Set it with `location.latitude`. |
 | `http.egress.policy` | `cilium` | `cilium` limits egress by host name. `public` allows each public address on the ports of the routine. |
 | `images.python.repository` | `ghcr.io/windsorcli/automation-runner-python` | Image of the runtime. |
 | `images.python.digest` | set by the release | The chart pulls the image by digest only. Set it when you install the chart from source. |

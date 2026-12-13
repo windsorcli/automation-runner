@@ -91,6 +91,8 @@ class Config:
     rooms_file: Path = Path("/etc/automation/rooms/rooms.yaml")
     http: HttpAccess | None = None
     http_secret_dir: Path = Path("/etc/automation/http")
+    weather: bool = False
+    location_dir: Path = Path("/etc/automation/location")
 
     @property
     def identity(self) -> str:
@@ -254,4 +256,6 @@ def load(env: Mapping[str, str] = os.environ) -> Config:
         rooms_file=Path(env.get("AUTOMATION_ROOMS_FILE", "/etc/automation/rooms/rooms.yaml")),
         http=_http_access(env.get("AUTOMATION_HTTP")),
         http_secret_dir=Path(env.get("AUTOMATION_HTTP_SECRET_DIR", "/etc/automation/http")),
+        weather=_flag(env, "AUTOMATION_WEATHER"),
+        location_dir=Path(env.get("AUTOMATION_LOCATION_DIR", "/etc/automation/location")),
     )
