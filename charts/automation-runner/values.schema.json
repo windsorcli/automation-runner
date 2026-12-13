@@ -40,6 +40,19 @@
         }
       }
     },
+    "http": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "egress": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "policy": {"type": "string", "enum": ["cilium", "public"]}
+          }
+        }
+      }
+    },
     "mqtt": {
       "type": "object",
       "additionalProperties": false,
@@ -107,7 +120,12 @@
           "additionalProperties": false,
           "properties": {
             "mqtt": {"$ref": "#/definitions/mqtt"},
-            "home-assistant": {"$ref": "#/definitions/homeAssistant"}
+            "home-assistant": {"$ref": "#/definitions/homeAssistant"},
+            "http": {
+              "type": "array",
+              "maxItems": 8,
+              "items": {"$ref": "#/definitions/httpHost"}
+            }
           }
         },
         "resources": {
@@ -187,6 +205,35 @@
           "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"
         }
       }
+    },
+    "httpHost": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host"],
+      "properties": {
+        "host": {"anyOf": [{"const": "*"}, {"$ref": "#/definitions/hostName"}]},
+        "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "header": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "secretName"],
+          "properties": {
+            "name": {"type": "string", "maxLength": 128, "pattern": "^[-!#$%&'*+.^_`|~0-9A-Za-z]+$"},
+            "secretName": {
+              "type": "string",
+              "maxLength": 253,
+              "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"
+            },
+            "secretKey": {"type": "string", "maxLength": 253, "pattern": "^[-._a-zA-Z0-9]+$"}
+          }
+        }
+      }
+    },
+    "hostName": {
+      "type": "string",
+      "maxLength": 253,
+      "pattern": "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$",
+      "not": {"pattern": "(^|\\.)local$"}
     },
     "topicFilter": {
       "type": "string",

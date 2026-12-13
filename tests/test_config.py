@@ -56,3 +56,51 @@ def test_reads_the_tls_settings() -> None:
 def test_refuses_bad_settings(values: dict[str, str]) -> None:
     with pytest.raises(config.ConfigError):
         config.load(env(**values))
+
+
+def test_reads_the_http_access() -> None:
+    entries = [
+        {"host": "api.example.com", "port": 8443, "header": "Authorization"},
+        {"host": "hooks.example.org"},
+        {"host": "*"},
+    ]
+    loaded = config.load(env(AUTOMATION_HTTP=json.dumps(entries)))
+    assert loaded.http == config.HttpAccess(
+        (
+            config.HttpHost("api.example.com", 8443, "Authorization"),
+            config.HttpHost("hooks.example.org", 443, None),
+        ),
+        open=True,
+    )
+    assert loaded.http_secret_dir == Path("/etc/automation/http")
+    assert config.load(env()).http is None
+    named = config.load(env(AUTOMATION_HTTP='[{"host": "a.example.com"}]')).http
+    assert named is not None
+    assert not named.open
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "not json",
+        '{"host": "a.example.com"}',
+        '["a.example.com"]',
+        '[{"host": "10.0.0.1"}]',
+        '[{"host": "*.example.com"}]',
+        '[{"host": "printer.local"}]',
+        '[{"host": "api.svc.cluster.local"}]',
+        '[{"host": "localhost"}]',
+        '[{"host": "API.example.com"}]',
+        '[{"host": "a.example.com", "port": 0}]',
+        '[{"host": "a.example.com", "port": "443"}]',
+        '[{"host": "a.example.com", "header": "Bad Name"}]',
+        '[{"host": "a.example.com", "extra": 1}]',
+        '[{"host": "a.example.com"}, {"host": "a.example.com"}]',
+        '[{"host": "*", "port": 443}]',
+        '[{"host": "*", "header": "Authorization"}]',
+        json.dumps([{"host": f"h{index}.example.com"} for index in range(9)]),
+    ],
+)
+def test_refuses_bad_http_access(text: str) -> None:
+    with pytest.raises(config.ConfigError):
+        config.load(env(AUTOMATION_HTTP=text))

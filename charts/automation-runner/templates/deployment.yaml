@@ -19,6 +19,11 @@
 {{- fail (printf "Remove connections.mqtt.rotation from routine %q, or set mqttUser.create to true." .name) }}
 {{- end }}
 {{- $ha := index $connections "home-assistant" | default dict }}
+{{- $http := include "automation-runner.httpHosts" . | fromJsonArray }}
+{{- $httpEnv := list }}
+{{- range $http }}
+{{- $httpEnv = append $httpEnv (pick . "host" "port" "header") }}
+{{- end }}
 {{- if and $.Values.homeAssistantUser.create $ha.secretName }}
 {{- fail (printf "Remove connections.home-assistant.secretName from routine %q. With homeAssistantUser.create, core names the Secret." .name) }}
 {{- end }}
@@ -87,6 +92,10 @@ spec:
             - name: AUTOMATION_HOME_ASSISTANT
               value: {{ dict "services" ($ha.services | default list) "entities" ($ha.entities | default list) | toJson | quote }}
             {{- end }}
+            {{- if $http }}
+            - name: AUTOMATION_HTTP
+              value: {{ $httpEnv | toJson | quote }}
+            {{- end }}
             - name: TZ
               value: {{ $.Values.timeZone | quote }}
           readinessProbe:
@@ -120,6 +129,13 @@ spec:
               mountPath: /etc/automation/home-assistant
               readOnly: true
             {{- end }}
+            {{- range $index, $host := $http }}
+            {{- if $host.header }}
+            - name: {{ printf "http-%d" $index }}
+              mountPath: {{ printf "/etc/automation/http/%s" $host.host | quote }}
+              readOnly: true
+            {{- end }}
+            {{- end }}
             - name: rooms
               mountPath: /etc/automation/rooms
               readOnly: true
@@ -151,6 +167,19 @@ spec:
             secretName: {{ $ha.secretName | default (printf "home-assistant-user-%s" .name) | quote }}
             defaultMode: 0440
             optional: true
+        {{- end }}
+        {{- range $index, $host := $http }}
+        {{- if $host.header }}
+        # Optional, so the pod starts before the Secret exists.
+        - name: {{ printf "http-%d" $index }}
+          secret:
+            secretName: {{ $host.secretName | quote }}
+            items:
+              - key: {{ $host.secretKey | quote }}
+                path: header
+            defaultMode: 0440
+            optional: true
+        {{- end }}
         {{- end }}
         # A folder, not a subPath, so the pod sees each change of the file.
         - name: rooms

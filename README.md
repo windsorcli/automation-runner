@@ -494,6 +494,99 @@ A routine gets state changes only. Home Assistant gives a user that is not an ad
 
 While Home Assistant starts, an entity can go to `unavailable` or `unknown` and then back. The handler gets these changes. A handler SHOULD ignore these two states.
 
+### Call an HTTP API
+
+A routine that has an `http` connection sends HTTPS requests to its declared
+hosts. Get a client for each host when the routine is imported:
+
+```python
+from automation_runner import every, http
+
+api = http.client("api.example.com")
+
+
+@every(seconds=300)
+async def poll(event):
+    response = await api.get("/v1/items", params={"limit": 10})
+    response.raise_for_status()
+    items = response.json()
+```
+
+`http.client(host)` raises `RegistrationError` for a host that is not in
+`connections.http`, and `RuntimeError` after the import. A client has the
+methods `get`, `post`, `put`, `patch` and `delete`. Each takes a path that
+starts with `/`, and the keyword arguments `params`, `json`, `content`,
+`headers` and `timeout`. The client sends each request with HTTPS to the
+declared host and port, and verifies the certificate with the CA bundle of the
+image. It has no plain HTTP and no custom CA.
+
+When the host has a `header`, the client reads the value from the Secret at
+each request and adds the header. The code cannot read this header. A request
+header with the same name, or a `Host` header, raises `ValueError`.
+
+A routine with the `"*"` entry also gets the open client. Its methods take a
+full URL. The module functions `http.get`, `http.post`, `http.put`,
+`http.patch` and `http.delete` use it:
+
+```python
+from automation_runner import http
+
+web = http.client("*")
+
+
+async def notify():
+    await web.post("https://hooks.example.org/home", content="Door open")
+    status = await http.get("https://api.example.org/v1/status")
+```
+
+The URL MUST use `https` and port 443. Its host MUST NOT be an IP address,
+and MUST NOT end in `.local`. Another URL raises `ValueError`. The open
+client never adds a header from a Secret, also for a declared host.
+
+A client follows at most 3 redirects. The client of a named host follows a
+redirect only to the same host and port. The open client follows a redirect
+only to a URL that obeys the rules above, and removes the `Authorization` and
+`Cookie` headers when the host changes. Another redirect raises
+`http.StatusError`. A 301, 302 or 303 redirect continues as a `GET` with no
+body.
+
+A response has `status`, `headers`, `content`, `text`, `json()` and
+`raise_for_status()`. These limits apply to all requests of the routine
+together:
+
+| Limit | Value |
+|---|---|
+| Timeout | 10 seconds. `timeout` can set more than 0 and at most 30 seconds. The time includes each redirect. |
+| Response size | 1 MiB. |
+| Request body | 256 KiB. A larger body raises `ValueError`. |
+| Rate | 1 request each second, after a burst of 10. |
+| Requests in flight | 4. |
+
+The client does not queue a request. Each error is a subclass of
+`http.HTTPError`:
+
+| Error | Cause |
+|---|---|
+| `http.Timeout` | The request took longer than its timeout. |
+| `http.ConnectionFailed` | DNS, TCP or TLS failed. The egress policy drops a request to a host that is not declared, which also gives this error. |
+| `http.ResponseTooLarge` | The response is larger than 1 MiB. |
+| `http.RateLimited` | The routine is above the rate or the limit of requests in flight. |
+| `http.StatusError` | `raise_for_status()` found a status of 400 or more, or a redirect broke the rules. It has `status`. |
+
+Each `await` on a request is a wait, as in [Timers and waits](#timers-and-waits):
+other handlers of the routine run while the request waits. When the routine
+is disabled, the request stops and raises `RoutineDisabled`. In `setup` and
+`teardown`, a request does not let other handlers run.
+
+The runtime logs each request at the `INFO` level with the method, the host,
+the status and the time. It does not log the path, the query string, a
+header or a body. A redirect to another host keeps only the `Accept`,
+`Accept-Language`, `Content-Type` and `User-Agent` headers of the request. An `http` connection does not change whether the routine is
+ready.
+
+The `test` command has no `http` connection, so `http.client` raises
+`RegistrationError` there.
+
 ### Test a routine on your machine
 
 `python -m automation_runner test` runs a routine file with no broker and no

@@ -23,3 +23,15 @@ routines:
       home-assistant:
         services: ["light.turn_on", "light.turn_off"]
         entities: ["light.porch"]
+  - name: status-check
+    connections:
+      http:
+        - host: api.example.com
+          port: 8443
+          header:
+            name: Authorization
+            secretName: example-api
+        - host: "*"
+http:
+  egress:
+    policy: public
