@@ -229,6 +229,7 @@ The chart does not compare the values. If a routine sets `requests.memory` above
 | `mqtt.tls.ca.key` | `ca.crt` | Key of the CA in the ConfigMap. |
 | `routines[].connections.home-assistant.services` | `[]` | Services as `<domain>.<service>` that the routine can call. At most 64. |
 | `routines[].connections.home-assistant.entities` | `[]` | Entity IDs that the routine can read and target. At most 256. |
+| `routines[].connections.home-assistant.events` | `[]` | Event types, such as `tag_scanned`, that the routine can trigger on. At most 16. Not `state_changed` or `call_service`. Needs a `mqtt` connection. The chart adds `homeassistant-events/<event_type>` to the subscribe filters and copies the types to the claim. |
 | `routines[].connections.home-assistant.rotation` | none | Change this string to get a new token. Needs `homeAssistantUser.create`. |
 | `routines[].connections.home-assistant.secretName` | `home-assistant-user-<routine>` | Secret with the credential. Not allowed with `homeAssistantUser.create`. |
 | `homeAssistantUser.create` | `false` | Make a `HomeAssistantUser` for each routine that uses Home Assistant. |

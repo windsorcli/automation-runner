@@ -113,11 +113,12 @@ class Worker:
             config.mqtt.subscribe if config.mqtt else None,
             config.rooms_file,
             config.home_assistant.entities if config.home_assistant else None,
+            config.home_assistant.events if config.home_assistant else None,
         )
         if self.connection:
             triggers.current.publisher = self.connection.publish
             triggers.current.state = Store(config.identity, self.connection.publish_state)
-        if config.home_assistant:
+        if config.home_assistant and config.home_assistant.connects:
             self.home_assistant = HomeAssistantConnection(
                 config,
                 config.home_assistant,

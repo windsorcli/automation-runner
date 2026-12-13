@@ -22,7 +22,7 @@ spec:
   topicRoots:
     - {{ $root | quote }}
   subscribe:
-    {{- append ($mqtt.subscribe | default list) (printf "%s/state/#" $root) | toYaml | nindent 4 }}
+    {{- append (include "automation-runner.subscribe" . | fromJsonArray) (printf "%s/state/#" $root) | toYaml | nindent 4 }}
   publish:
     {{- append ($mqtt.publish | default list) (printf "%s/#" $root) | toYaml | nindent 4 }}
   exports:

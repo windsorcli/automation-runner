@@ -16,6 +16,9 @@ _LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 _SERVICE = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
 _MAX_SERVICES = 64
 _MAX_ENTITIES = 256
+_EVENT_TYPE = re.compile(r"[a-z0-9_]{1,64}")
+_REFUSED_EVENTS = ("state_changed", "call_service")
+_MAX_EVENTS = 16
 _HOST = re.compile(r"([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?")
 _TOKEN = re.compile(r"[-!#$%&'*+.^_`|~0-9A-Za-z]{1,128}")
 _MAX_HTTP_HOSTS = 8
@@ -39,6 +42,12 @@ class HomeAssistantAccess:
 
     services: frozenset[str]
     entities: frozenset[str]
+    events: frozenset[str] = frozenset()
+
+    @property
+    def connects(self) -> bool:
+        """Whether the routine needs the Home Assistant WebSocket, not only relayed events."""
+        return bool(self.services or self.entities or not self.events)
 
 
 @dataclass(frozen=True)
@@ -146,6 +155,20 @@ def _ids(access: dict[str, object], key: str, limit: int) -> frozenset[str]:
     return frozenset(values)
 
 
+def _events(access: dict[str, object]) -> frozenset[str]:
+    values = access.get("events") or []
+    if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
+        raise ConfigError("AUTOMATION_HOME_ASSISTANT events must be a list of strings")
+    if len(values) > _MAX_EVENTS:
+        raise ConfigError(f"AUTOMATION_HOME_ASSISTANT events has more than {_MAX_EVENTS} items")
+    for value in values:
+        if not _EVENT_TYPE.fullmatch(value) or value in _REFUSED_EVENTS:
+            raise ConfigError(
+                f"AUTOMATION_HOME_ASSISTANT events has an item that is not allowed: {value!r}"
+            )
+    return frozenset(values)
+
+
 def _home_assistant_access(text: str | None) -> HomeAssistantAccess | None:
     if not text:
         return None
@@ -158,7 +181,9 @@ def _home_assistant_access(text: str | None) -> HomeAssistantAccess | None:
     if not isinstance(access, dict):
         raise ConfigError("AUTOMATION_HOME_ASSISTANT must be a JSON object")
     return HomeAssistantAccess(
-        _ids(access, "services", _MAX_SERVICES), _ids(access, "entities", _MAX_ENTITIES)
+        _ids(access, "services", _MAX_SERVICES),
+        _ids(access, "entities", _MAX_ENTITIES),
+        _events(access),
     )
 
 

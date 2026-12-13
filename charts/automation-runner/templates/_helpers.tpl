@@ -102,3 +102,17 @@ helm.sh/chart: {{ printf "%s-%s" .root.Chart.Name .root.Chart.Version | quote }}
 automations-location
 {{- end -}}
 {{- end -}}
+
+{{/*
+The MQTT subscribe filters of a routine: its own filters, then one for each Home Assistant event type.
+*/}}
+{{- define "automation-runner.subscribe" -}}
+{{- $connections := .connections | default dict }}
+{{- $mqtt := $connections.mqtt | default dict }}
+{{- $ha := index $connections "home-assistant" | default dict }}
+{{- $filters := $mqtt.subscribe | default list }}
+{{- range $ha.events }}
+{{- $filters = append $filters (printf "homeassistant-events/%s" .) }}
+{{- end }}
+{{- $filters | toJson }}
+{{- end }}
