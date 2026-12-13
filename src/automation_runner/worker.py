@@ -18,7 +18,7 @@ from automation_runner import config as configuration
 from automation_runner import logs, mqtt, topics, triggers
 from automation_runner.config import Config
 from automation_runner.connection import Connection, Delivery
-from automation_runner.ha_connection import HomeAssistantConnection
+from automation_runner.ha_connection import HomeAssistantConnection, StateChange
 from automation_runner.status import Status
 
 HEARTBEAT_SECONDS = 1.0
@@ -78,7 +78,7 @@ class Worker:
         self.status = Status(
             code_sha256, config.version, os.environ.get("AUTOMATION_RESTART_CAUSE") or None
         )
-        self.queue: asyncio.Queue[Delivery | Tick] = asyncio.Queue()
+        self.queue: asyncio.Queue[Delivery | Tick | StateChange] = asyncio.Queue()
         self.stopping = asyncio.Event()
         self.marker = configuration.ready_marker()
         self.heartbeat = configuration.heartbeat_file()
@@ -93,13 +93,18 @@ class Worker:
                 config, config.mqtt, self.status, self._deliver, lambda _: self._update_ready()
             )
         triggers.current = triggers.Registry(
-            config.mqtt.subscribe if config.mqtt else None, config.rooms_file
+            config.mqtt.subscribe if config.mqtt else None,
+            config.rooms_file,
+            config.home_assistant.entities if config.home_assistant else None,
         )
         if self.connection:
             triggers.current.publisher = self.connection.publish
         if config.home_assistant:
             self.home_assistant = HomeAssistantConnection(
-                config, config.home_assistant, lambda _: self._update_ready()
+                config,
+                config.home_assistant,
+                lambda _: self._update_ready(),
+                on_state=self.queue.put_nowait,
             )
             triggers.current.home_assistant_session = self.home_assistant
 
@@ -149,7 +154,12 @@ class Worker:
             logs.handler_name.reset(handler)
             logs.trigger_name.reset(source)
 
-    async def _handle(self, item: Delivery | Tick) -> None:
+    async def _handle(self, item: Delivery | Tick | StateChange) -> None:
+        if isinstance(item, StateChange):
+            for state_subscription in triggers.current.state_subscriptions:
+                if item.entity_id in state_subscription.entity_ids:
+                    await self._call(state_subscription.handler, state_subscription.label, item)
+            return
         if isinstance(item, Tick):
             self.pending.discard(item.timer)
             await self._call(item.timer.handler, item.timer.label, item.event)

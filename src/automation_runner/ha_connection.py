@@ -50,6 +50,20 @@ class State:
     last_updated: datetime
 
 
+@dataclass(frozen=True)
+class StateChange:
+    """The event of a Home Assistant state trigger.
+
+    `old` is None for a new entity and `new` is None for a removed one. `replayed` is
+    true when the change comes from a reconnect and sums up the whole gap.
+    """
+
+    entity_id: str
+    old: State | None
+    new: State | None
+    replayed: bool = False
+
+
 @dataclass
 class _Compact:
     """An entity as Home Assistant sends it, with timestamps as in the wire format."""
@@ -143,6 +157,7 @@ class HomeAssistantConnection:
     limiter: RateLimiter = field(default_factory=lambda: RateLimiter(CALL_RATE, CALL_BURST))
     connected: asyncio.Event = field(default_factory=asyncio.Event)
     states: dict[str, State] = field(default_factory=dict)
+    on_state: Callable[[StateChange], None] | None = None
 
     def __post_init__(self) -> None:
         """Set up the state that a session changes."""
@@ -151,6 +166,7 @@ class HomeAssistantConnection:
         self._next_id = _SUBSCRIPTION_ID
         self._compact: dict[str, _Compact] = {}
         self._closing = asyncio.Event()
+        self._seen = False
 
     def state(self, entity_id: str) -> State | None:
         """Return the last state from memory. Raises for an entity that is not declared."""
@@ -242,17 +258,48 @@ class HomeAssistantConnection:
             waiting.set_exception(HomeAssistantError(f"Home Assistant refused the call: {code}"))
 
     def _event(self, event: dict[str, Any], first: bool) -> None:
+        before = self.states
         if first:
             self._compact = {}
+        touched = set(event.get("r") or [])
         for entity_id, entity in (event.get("a") or {}).items():
             if entity_id in self.access.entities:
                 self._compact[entity_id] = _from_wire(entity)
+                touched.add(entity_id)
         for entity_id, change in (event.get("c") or {}).items():
             if entity_id in self._compact:
                 _apply_change(self._compact[entity_id], change)
+                touched.add(entity_id)
         for entity_id in event.get("r") or []:
             self._compact.pop(entity_id, None)
         self.states = {entity_id: c.expand() for entity_id, c in self._compact.items()}
+        if first:
+            # The first session has no memory to compare with.
+            if self._seen:
+                self._deliver(before, sorted(set(before) | set(self.states)), replayed=True)
+            self._seen = True
+        else:
+            self._deliver(before, sorted(touched), replayed=False)
+
+    def _deliver(self, before: dict[str, State], entity_ids: list[str], replayed: bool) -> None:
+        if self.on_state is None:
+            return
+        for entity_id in entity_ids:
+            old, new = before.get(entity_id), self.states.get(entity_id)
+            if old is None and new is None:
+                continue
+            if (
+                replayed
+                and old
+                and new
+                and (old.state, old.last_changed)
+                == (
+                    new.state,
+                    new.last_changed,
+                )
+            ):
+                continue
+            self.on_state(StateChange(entity_id, old, new, replayed))
 
     async def _authenticate(self, socket: ClientConnection, token: str) -> None:
         hello = json.loads(await socket.recv())

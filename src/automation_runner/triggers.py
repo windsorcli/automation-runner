@@ -36,6 +36,19 @@ class Subscription:
 
 
 @dataclass(frozen=True)
+class StateSubscription:
+    """A handler for state changes of Home Assistant entities."""
+
+    entity_ids: frozenset[str]
+    handler: Handler
+
+    @property
+    def label(self) -> str:
+        """Name of the trigger in logs."""
+        return "home-assistant " + ",".join(sorted(self.entity_ids))
+
+
+@dataclass(frozen=True)
 class Timer:
     """A handler for an interval or a cron expression."""
 
@@ -53,13 +66,18 @@ class Registry:
     """What one worker knows about its routine."""
 
     def __init__(
-        self, subscribe: tuple[str, ...] | None = None, rooms_file: Path | None = ROOMS_FILE
+        self,
+        subscribe: tuple[str, ...] | None = None,
+        rooms_file: Path | None = ROOMS_FILE,
+        entities: frozenset[str] | None = None,
     ) -> None:
-        """Take the declared subscribe filters, or None without an MQTT connection."""
+        """Take the declared subscribe filters and entities, or None without that connection."""
         self.resolver = Resolver(subscribe, rooms_file)
         self.device_refs: list[Any] = []
         self.home_assistant_session: Any = None
         self.declared = subscribe
+        self.declared_entities = entities
+        self.state_subscriptions: list[StateSubscription] = []
         self.subscriptions: list[Subscription] = []
         self.timers: list[Timer] = []
         self.publisher: Publisher | None = None
