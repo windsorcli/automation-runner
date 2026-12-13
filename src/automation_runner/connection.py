@@ -141,10 +141,12 @@ class Connection:
         self.changed = changed
         self.root = f"{config.identity}/#"
         self.status_topic = f"{config.identity}/status"
+        self.state_prefix = f"{config.identity}/state/"
         self.limiter = RateLimiter()
         self.session = 0
         self.connected = asyncio.Event()
         self.subscribing = True
+        self.state_subscribed = False
         self._client: aiomqtt.Client | None = None
         self._refused: set[int] = set()
         self._closing = asyncio.Event()
@@ -164,11 +166,21 @@ class Connection:
             logger.error("publish refused: topic %r is not in connections.mqtt.publish", topic)
             self.status.failed("PublishRefused")
             return False
+        if topic.startswith(self.state_prefix):
+            logger.error("publish refused: %s is for the state module", self.state_prefix)
+            self.status.failed("PublishRefused")
+            return False
         if retain and not own:
             logger.error("publish refused: retain is only for %s, not %r", self.root, topic)
             self.status.failed("RetainRefused")
             return False
-        data = encode(payload)
+        return await self._send(topic, encode(payload), retain)
+
+    async def publish_state(self, topic: str, data: bytes, retain: bool) -> bool:
+        """Send a state message through the rate limit; only the state module calls this."""
+        return await self._send(topic, data, retain)
+
+    async def _send(self, topic: str, data: bytes, retain: bool) -> bool:
         if not self.limiter.allow():
             logger.error("message dropped: over the publish rate limit, topic %r", topic)
             self.status.failed("RateLimited")
@@ -244,13 +256,20 @@ class Connection:
                 self._refused.add(index)
                 logger.error("the broker refused the subscription to %r", topic_filter)
                 self.status.failed("SubscriptionRefused")
+        codes = await client.subscribe(f"{self.state_prefix}#", qos=1)
+        self.state_subscribed = not any(getattr(code, "value", code) >= 128 for code in codes)
+        if not self.state_subscribed:
+            logger.error("the broker refused the subscription to the state topics")
+            self.status.failed("SubscriptionRefused")
 
     async def _receive(self, client: aiomqtt.Client) -> None:
         async for message in client.messages:
             topic = str(message.topic)
             payload = message.payload if isinstance(message.payload, bytes) else b""
             identifiers = getattr(message.properties, "SubscriptionIdentifier", [])
-            duplicate = is_duplicate(self.access.subscribe, topic, identifiers, self._refused)
+            duplicate = not topic.startswith(self.state_prefix) and is_duplicate(
+                self.access.subscribe, topic, identifiers, self._refused
+            )
             self.deliver(
                 Delivery(
                     topic,

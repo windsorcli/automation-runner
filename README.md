@@ -123,6 +123,7 @@ It returns `False` and logs an error when:
 
 - the topic is not in `publish` and not under `<namespace>-<routine>/`
 - `retain` is true outside `<namespace>-<routine>/`
+- the topic is under `<namespace>-<routine>/state/`, which only `state` writes
 - the routine sends more than 10 messages each second, after a burst of 50
 
 It raises `mqtt.PublishError` when the runtime cannot deliver the message:
@@ -136,6 +137,81 @@ must not lose the command lets the error leave the handler. The runtime
 then logs the error with its stack trace and sets the status to `error`.
 A handler can instead catch `mqtt.PublishError` to try again later or to
 send a different message.
+
+### Keep state
+
+A routine keeps small values across a reload and a pod restart with the
+`state` module. It needs an `mqtt` connection and no volume.
+
+```python
+from automation_runner import state
+
+
+async def remember(event):
+    await state.set("before_movie", {"sofa_lamp": {"state": "ON"}})
+
+
+async def restore(event):
+    saved = state.get("before_movie")
+    if saved is not None:
+        await state.delete("before_movie")
+```
+
+| Call | Effect |
+| --- | --- |
+| `state.get(key, default=None)` | Returns a copy of the value, or `default` when the key does not exist. It does not use the network. |
+| `await state.set(key, value)` | Stores `value` for `key`. |
+| `await state.delete(key)` | Removes `key`. It does nothing when the key does not exist. |
+| `state.keys()` | Returns a sorted list of the keys. |
+
+A value is a `dict`, `list`, `str`, `int`, `float`, `bool`, or `None`.
+`None` is a value, so `state.get("k", 1)` returns `None` after
+`state.set("k", None)`. A change to the copy from `get` has no effect
+until the routine calls `set`.
+
+A key matches `[A-Za-z0-9_.-]` and has 1 to 64 characters. `set` raises
+`ValueError`, and sends nothing, for a key that does not match, for a value
+that is not JSON (`NaN` and `Infinity` included), and for a value over a
+limit:
+
+- 16 KiB of encoded JSON for one value
+- 256 keys
+- 256 KiB for all values together
+
+Each `set` and `delete` sends one retained message to
+`<namespace>-<routine>/state/<key>` at QoS 1, and counts against the publish
+rate limit. The call waits for the broker to acknowledge the message, and
+then changes the copy in memory. When the rate limit refuses the message, or
+the broker does not take it, the call raises `state.PublishError` and the
+copy keeps its old value. A handler can catch the error and try again.
+`mqtt.publish` refuses a topic under `<namespace>-<routine>/state/`.
+
+Before `setup`, the runtime reads the retained messages under
+`<namespace>-<routine>/state/`. The load ends 1 second after the last
+message, and at most 10 seconds after the subscription. At 10 seconds it
+logs a warning. The routine is not ready until the load ends, so a start
+takes at least 1 second more. A message that is not valid JSON or is over a
+limit is not loaded. The runtime logs the key and the error class, and the
+message stays on the broker. A call to `state` at import raises
+`RuntimeError`, and so does each call of a routine with no `mqtt` connection.
+
+Limits of the store:
+
+- The broker writes retained messages to its volume every 5 minutes and when
+  it stops. A crash of the broker loses the changes of the last 5 minutes. A
+  loss of the volume loses all state. Do not keep data that the routine
+  cannot make again.
+- Each key is a separate message, with no transaction over more than one
+  key. A failure after some `set` calls keeps the keys that the broker took.
+- Write one key from one handler or task at a time. With two writers at once,
+  the copy in memory and the broker can differ until the next load.
+- A rename of a routine starts with no state. When you remove a routine, its
+  keys stay on the broker, and a new routine with the same name loads them.
+
+Do not keep a secret, a token, or a password in state. The broker stores
+retained messages without encryption, and each user who can read the broker
+volume or run a command in the broker pod can read them. The runtime does not
+write a value to a log at the default log level.
 
 ### Address devices by name
 
@@ -290,7 +366,7 @@ While Home Assistant starts, an entity can go to `unavailable` or `unknown` and 
 
 `python -m automation_runner test` runs a routine file with no broker and no
 cluster. It runs `setup`, delivers each test event, runs `teardown`, and
-prints each publish as a JSON line. The exit code is 1 if a handler raised.
+prints each publish as a JSON line, the `state` writes included. The exit code is 1 if a handler raised.
 Run it from a clone after `uv sync --frozen`:
 
 ```bash
@@ -334,7 +410,7 @@ inside a function, so an edit to an unrelated file does not restart the
 routine. A name that a routine builds at run time, for example with
 `importlib.import_module`, is not found: import the file by name too. On a
 change the runtime calls `teardown` and starts a new process. Data in memory
-is lost. An edit to a helper restarts each routine that imports it.
+is lost, but not the data in `state`. An edit to a helper restarts each routine that imports it.
 
 The worker touches a heartbeat file every second from its event loop. A
 handler that blocks the event loop, for example with `time.sleep` or a

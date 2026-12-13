@@ -1,8 +1,11 @@
 import asyncio
+import logging
+import time
 from collections.abc import Callable
 
 import pytest
 
+from automation_runner import triggers
 from automation_runner import worker as worker_module
 from automation_runner.config import Config
 from automation_runner.connection import Delivery
@@ -233,3 +236,109 @@ def test_code_files_do_not_hide_the_standard_library(local_config: Config) -> No
     (local_config.code_dir / "helper_of_hall.py").write_text("VALUE = 1")
     write(local_config, "import json\nimport helper_of_hall\njson.dumps(helper_of_hall.VALUE)")
     assert drive(local_config, lambda w: w.started).status.state == "running"
+
+
+def state_worker(config: Config, acked: list[int]) -> Worker:
+    worker = Worker(config, "hash")
+    assert worker.connection
+    worker.connection.state_subscribed = True
+    worker.connection.ack = lambda delivery: acked.append(delivery.mid)  # type: ignore[method-assign]
+    return worker
+
+
+def test_state_messages_load_without_reaching_a_handler(config: Config) -> None:
+    acked: list[int] = []
+    worker = state_worker(config, acked)
+    store = triggers.current.state
+    assert store
+    prefix = "automations-hall-lights/state/"
+    worker._deliver(Delivery(prefix + "scene", b'{"a": 1}', 1, 1, 7, retain=True))
+    worker._deliver(Delivery("sensors/a", b"1", 1, 1, 8))
+    assert worker.queue.qsize() == 1
+    assert acked == [7]
+    store.loaded = True
+    assert store.get("scene") == {"a": 1}
+    # After the load, a message under the filter changes nothing.
+    worker._deliver(Delivery(prefix + "scene", b'{"a": 2}', 1, 1, 9))
+    worker._deliver(Delivery(prefix + "other", b"1", 1, 1, 10))
+    assert worker.queue.qsize() == 1
+    assert acked == [7, 9, 10]
+    assert store.keys() == ["scene"]
+    assert store.get("scene") == {"a": 1}
+
+
+def test_the_load_ends_one_quiet_second_after_the_last_message(
+    config: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(worker_module, "STATE_QUIET_SECONDS", 0.2)
+
+    async def run() -> tuple[float, bool]:
+        worker = state_worker(config, [])
+        store = triggers.current.state
+        assert store
+        started = time.monotonic()
+
+        async def feed() -> None:
+            for number in range(3):
+                await asyncio.sleep(0.1)
+                worker._deliver(
+                    Delivery(f"{store.prefix}k{number}", b"1", 1, 1, number, retain=True)
+                )
+
+        feeding = asyncio.create_task(feed())
+        await worker._load_state()
+        await feeding
+        return time.monotonic() - started, store.loaded
+
+    elapsed, loaded = asyncio.run(run())
+    assert loaded
+    assert 0.5 <= elapsed < 1.0
+
+
+def test_the_load_ends_at_the_maximum_and_logs_a_warning(
+    config: Config, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(worker_module, "STATE_QUIET_SECONDS", 0.2)
+    monkeypatch.setattr(worker_module, "STATE_LOAD_SECONDS", 0.6)
+
+    async def run() -> float:
+        worker = state_worker(config, [])
+        store = triggers.current.state
+        assert store
+
+        async def feed() -> None:
+            for number in range(100):
+                await asyncio.sleep(0.05)
+                worker._deliver(Delivery(f"{store.prefix}k{number}", b"1", 1, 1, 1))
+
+        feeding = asyncio.create_task(feed())
+        started = time.monotonic()
+        await worker._load_state()
+        feeding.cancel()
+        assert store.loaded
+        return time.monotonic() - started
+
+    with caplog.at_level(logging.WARNING, logger="runtime"):
+        elapsed = asyncio.run(run())
+    assert 0.55 <= elapsed < 1.0
+    assert "state load" in caplog.text
+
+
+def test_a_routine_with_no_mqtt_connection_has_no_state(local_config: Config) -> None:
+    Worker(local_config, "hash")
+    assert triggers.current.state is None
+
+
+def test_state_stays_unavailable_when_the_broker_refuses_the_subscription(config: Config) -> None:
+    async def run() -> None:
+        worker = state_worker(config, [])
+        assert worker.connection
+        worker.connection.state_subscribed = False
+        await worker._load_state()
+
+    asyncio.run(run())
+    store = triggers.current.state
+    assert store
+    assert not store.loaded
+    with pytest.raises(RuntimeError, match="refused the subscription"):
+        store.keys()

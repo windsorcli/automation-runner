@@ -2,13 +2,14 @@ import asyncio
 import contextlib
 import json
 import ssl
+import types
 from pathlib import Path
 from typing import Any
 
 import aiomqtt
 import pytest
 
-from automation_runner.config import Config
+from automation_runner.config import Config, MqttAccess
 from automation_runner.connection import (
     Connection,
     Credentials,
@@ -64,6 +65,8 @@ def test_publishes_declared_and_own_topics(config: Config) -> None:
         ("lights/+/set", False, "PublishRefused"),
         ("automations-other/x", False, "PublishRefused"),
         ("lights/hall/set", True, "RetainRefused"),
+        ("automations-hall-lights/state/scene", True, "PublishRefused"),
+        ("automations-hall-lights/state/scene", False, "PublishRefused"),
     ],
 )
 def test_refuses_a_publish(config: Config, topic: str, retain: bool, error: str) -> None:
@@ -71,6 +74,39 @@ def test_refuses_a_publish(config: Config, topic: str, retain: bool, error: str)
     assert results == [False]
     assert client.sent == []
     assert status.error == {"class": error, "handler": None}
+
+
+def test_publish_state_sends_a_retained_message_under_the_state_root(config: Config) -> None:
+    async def run() -> tuple[bool, FakeClient]:
+        assert config.mqtt
+        connection = Connection(
+            config, config.mqtt, Status("hash", "1"), lambda _: None, lambda _: None
+        )
+        client = FakeClient()
+        connection._client = client  # type: ignore[assignment]
+        connection.connected.set()
+        return await connection.publish_state("automations-hall-lights/state/k", b"1", True), client
+
+    sent, client = asyncio.run(run())
+    assert sent
+    assert client.sent == [("automations-hall-lights/state/k", b"1", True)]
+
+
+def test_publish_state_uses_the_rate_limit(config: Config) -> None:
+    async def run() -> list[bool]:
+        assert config.mqtt
+        status = Status("hash", "1")
+        connection = Connection(config, config.mqtt, status, lambda _: None, lambda _: None)
+        client = FakeClient()
+        connection._client = client  # type: ignore[assignment]
+        connection.connected.set()
+        connection.limiter = RateLimiter(rate=0, burst=1)
+        topic = "automations-hall-lights/state/k"
+        results = [await connection.publish_state(topic, b"1", True) for _ in range(2)]
+        assert status.error == {"class": "RateLimited", "handler": None}
+        return results
+
+    assert asyncio.run(run()) == [True, False]
 
 
 def test_drops_messages_over_the_rate_limit(config: Config) -> None:
@@ -140,6 +176,44 @@ def test_encodes_values() -> None:
     assert encode(b"\x00") == b"\x00"
     assert encode("é") == "é".encode()
     assert json.loads(encode([1, None])) == [1, None]
+
+
+def test_a_state_message_is_never_a_duplicate(config: Config) -> None:
+    async def run() -> list[bool]:
+        assert config.mqtt
+        seen: list[bool] = []
+        connection = Connection(
+            config,
+            config.mqtt,
+            Status("hash", "1"),
+            lambda d: seen.append(d.duplicate),
+            lambda _: None,
+        )
+        connection.access = MqttAccess(
+            ("automations-hall-lights/#", "automations-hall-lights/+/+"), ()
+        )
+        topic = "automations-hall-lights/state/k"
+        message = types.SimpleNamespace(
+            topic=topic,
+            payload=b"1",
+            qos=1,
+            mid=1,
+            retain=True,
+            properties=types.SimpleNamespace(SubscriptionIdentifier=[2]),
+        )
+
+        class Client:
+            @property
+            def messages(self) -> Any:
+                async def gen() -> Any:
+                    yield message
+
+                return gen()
+
+        await connection._receive(Client())  # type: ignore[arg-type]
+        return seen
+
+    assert asyncio.run(run()) == [False]
 
 
 def test_counts_one_copy_of_an_overlapping_message() -> None:

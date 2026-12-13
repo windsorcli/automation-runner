@@ -8,6 +8,7 @@ import logging
 import os
 import signal
 import sys
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -19,11 +20,14 @@ from automation_runner import logs, mqtt, topics, triggers
 from automation_runner.config import Config
 from automation_runner.connection import Connection, Delivery
 from automation_runner.ha_connection import HomeAssistantConnection, StateChange
+from automation_runner.state import Store
 from automation_runner.status import Status
 
 HEARTBEAT_SECONDS = 1.0
 DEVICE_LIST_WAIT_SECONDS = 30.0
 HANDLER_STOP_SECONDS = 10.0
+STATE_QUIET_SECONDS = 1.0
+STATE_LOAD_SECONDS = 10.0
 TEARDOWN_SECONDS = 8.0
 _MAX_WAITING = 1000
 _MAX_SETUP_RETRY_SECONDS = 60.0
@@ -99,6 +103,7 @@ class Worker:
         )
         if self.connection:
             triggers.current.publisher = self.connection.publish
+            triggers.current.state = Store(config.identity, self.connection.publish_state)
         if config.home_assistant:
             self.home_assistant = HomeAssistantConnection(
                 config,
@@ -124,6 +129,14 @@ class Worker:
             self.marker.unlink(missing_ok=True)
 
     def _deliver(self, delivery: Delivery) -> None:
+        store: Store | None = triggers.current.state
+        if store is not None and store.owns(delivery.topic):
+            if not store.loaded:
+                store.load(delivery.topic, delivery.payload)
+                store.last_load_message = time.monotonic()
+            if self.connection:
+                self.connection.ack(delivery)
+            return
         resolver = triggers.current.resolver
         bridge = resolver.bridge_of(delivery.topic)
         if bridge is not None:
@@ -230,6 +243,26 @@ class Worker:
             except LookupError as error:
                 logger.error("%r does not resolve: %s", ref, error)
 
+    async def _load_state(self) -> None:
+        store: Store | None = triggers.current.state
+        if store is None:
+            return
+        if self.connection and not self.connection.state_subscribed:
+            # No load is possible, and a write could replace the stored values.
+            store.unavailable = True
+            return
+        started = time.monotonic()
+        store.last_load_message = started
+        while True:
+            now = time.monotonic()
+            if now - started >= STATE_LOAD_SECONDS:
+                logger.warning("the state load did not end quietly in %s s", STATE_LOAD_SECONDS)
+                break
+            if now - store.last_load_message >= STATE_QUIET_SECONDS:
+                break
+            await asyncio.sleep(0.05)
+        store.loaded = True
+
     async def _set_up(self, setup: Callable[[], Awaitable[object]]) -> None:
         delay = 1.0
         while True:
@@ -254,6 +287,7 @@ class Worker:
             return
         if self.connection:
             await self.connection.connected.wait()
+            await self._load_state()
         if self.home_assistant:
             await self.home_assistant.connected.wait()
         setup = getattr(module, "setup", None)

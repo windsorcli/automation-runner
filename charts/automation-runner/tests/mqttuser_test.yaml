@@ -33,12 +33,12 @@ tests:
             auth: password
             consumer: false
             topicRoots: [automations-pico-dimmer]
-            subscribe: ["lutron2mqtt/+/+/action"]
+            subscribe: ["lutron2mqtt/+/+/action", "automations-pico-dimmer/state/#"]
             publish: ["zigbee2mqtt/hall_light/set", "automations-pico-dimmer/#"]
             exports:
               subscribe: [automations-pico-dimmer/status]
 
-  - it: gives a connection with no filters only the routine root
+  - it: gives a connection with no filters only the routine root and its state
     set:
       routines:
         - name: status-only
@@ -47,8 +47,9 @@ tests:
     asserts:
       - notExists:
           path: metadata.annotations
-      - notExists:
+      - equal:
           path: spec.subscribe
+          value: [automations-status-only/state/#]
       - equal:
           path: spec.publish
           value: [automations-status-only/#]

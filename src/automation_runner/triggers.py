@@ -81,6 +81,7 @@ class Registry:
         self.subscriptions: list[Subscription] = []
         self.timers: list[Timer] = []
         self.publisher: Publisher | None = None
+        self.state: Any = None
 
 
 current = Registry()

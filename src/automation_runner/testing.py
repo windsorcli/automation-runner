@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 from automation_runner import logs, mqtt, topics, triggers
 from automation_runner.config import Config, ConfigError, MqttAccess
 from automation_runner.connection import encode
+from automation_runner.state import Store
 from automation_runner.worker import load_entry, parse_payload
 
 
@@ -75,8 +76,15 @@ class Recorder:
         )
         if retain and not own and self.allowed is not None:
             accepted = False
+        if topic.startswith(f"{self.identity}/state/"):
+            accepted = False
         self.result.published.append(Published(topic, encode(payload), retain, accepted))
         return accepted
+
+    async def publish_state(self, topic: str, data: bytes, retain: bool) -> bool:
+        """Record a message from the state module."""
+        self.result.published.append(Published(topic, data, retain, True))
+        return True
 
 
 async def _call(function: Any, result: Result, *args: object) -> None:
@@ -88,6 +96,8 @@ async def _call(function: Any, result: Result, *args: object) -> None:
 
 async def _run(config: Config, events: Sequence[Message | Fire], result: Result) -> None:
     module = load_entry(config)
+    if triggers.current.state:
+        triggers.current.state.loaded = True
     setup = getattr(module, "setup", None)
     if setup:
         await _call(setup, result)
@@ -154,6 +164,7 @@ def run_routine(
     triggers.current = triggers.Registry(config.mqtt.subscribe if config.mqtt else None, rooms)
     recorder = Recorder(config.identity, None if publish is None else tuple(publish), result)
     triggers.current.publisher = recorder.publish
+    triggers.current.state = Store(config.identity, recorder.publish_state)
     try:
         asyncio.run(_run(config, events, result))
     finally:

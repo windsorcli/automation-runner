@@ -20,6 +20,7 @@ from typing import Any
 import aiomqtt
 import pytest
 
+from automation_runner import triggers
 from automation_runner.config import Config, MqttAccess
 from automation_runner.connection import Connection
 from automation_runner.status import Status
@@ -32,7 +33,8 @@ pytestmark = pytest.mark.skipif(not (IMAGE or MOSQUITTO), reason="no Mosquitto b
 
 ACL = """
 user automations-hall-lights
-topic readwrite automations-hall-lights/#
+topic write automations-hall-lights/#
+topic read automations-hall-lights/state/#
 topic read sensors/#
 topic write lights/#
 user admin
@@ -372,5 +374,60 @@ def test_refuses_a_broker_it_cannot_verify(
         with pytest.raises(aiomqtt.MqttError, match="CERTIFICATE_VERIFY_FAILED"):
             async with connection._new_client():
                 pass
+
+    asyncio.run(run())
+
+
+STATE_ROUTINE = """
+from automation_runner import mqtt, state
+
+
+async def setup():
+    await mqtt.publish("lights/hall/loaded", {"keys": state.keys(), "scene": state.get("scene")})
+
+
+@mqtt.on("sensors/+/action")
+async def save(event: mqtt.Message) -> None:
+    await state.set("scene", event.payload)
+    await state.set("gone", 1)
+    await state.delete("gone")
+"""
+
+
+def test_state_survives_a_reload(routine: Config, broker: int) -> None:
+    (routine.code_dir / f"{routine.routine}.py").write_text(STATE_ROUTINE)
+    topic = "automations-hall-lights/state/scene"
+
+    async def run() -> None:
+        seen: list[tuple[str, Any]] = []
+
+        def loaded() -> list[Any]:
+            return [payload for t, payload in seen if t == "lights/hall/loaded"]
+
+        async with admin(broker) as observer:
+            await observer.publish(topic, b"", qos=1, retain=True)
+            await observer.subscribe("lights/#", qos=1)
+            listening = asyncio.create_task(collect(observer, seen))
+
+            first = Worker(routine, "hash-1")
+            running = asyncio.create_task(first.run())
+            await until(first.marker.exists)
+            assert loaded() == [{"keys": [], "scene": None}]
+            await observer.publish("sensors/hall/action", '{"on": [1, 2]}', qos=1)
+            store = triggers.current.state
+            assert store
+            await until(lambda: store.keys() == ["scene"])
+            first.stop()
+            await running
+
+            second = Worker(routine, "hash-2")
+            running = asyncio.create_task(second.run())
+            await until(second.marker.exists)
+            second.stop()
+            await running
+            listening.cancel()
+            await observer.publish(topic, b"", qos=1, retain=True)
+
+        assert loaded()[1] == {"keys": ["scene"], "scene": {"on": [1, 2]}}
 
     asyncio.run(run())
