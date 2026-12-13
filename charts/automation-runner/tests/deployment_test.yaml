@@ -159,6 +159,26 @@ tests:
             name: AUTOMATION_MQTT_TLS
           any: true
 
+  - it: leaves discovery off by default
+    documentIndex: 0
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUTOMATION_DISCOVERY
+          any: true
+
+  - it: turns on discovery for a routine with MQTT
+    documentIndex: 0
+    set:
+      discovery.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUTOMATION_DISCOVERY
+            value: "true"
+
   - it: turns on TLS with the public CAs and the port of the Secret
     documentIndex: 0
     set:

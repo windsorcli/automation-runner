@@ -105,6 +105,7 @@ class Registry:
         self.imported = False
         self.publisher: Publisher | None = None
         self.state: Any = None
+        self.controls: list[Any] = []
 
 
 current = Registry()

@@ -92,6 +92,10 @@ spec:
               value: {{ include "automation-runner.mqttPort" $ | quote }}
             {{- end }}
             {{- end }}
+            {{- if $.Values.discovery.enabled }}
+            - name: AUTOMATION_DISCOVERY
+              value: "true"
+            {{- end }}
             {{- end }}
             {{- if hasKey $connections "home-assistant" }}
             - name: AUTOMATION_HOME_ASSISTANT

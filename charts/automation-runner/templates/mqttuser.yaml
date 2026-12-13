@@ -22,12 +22,23 @@ spec:
   topicRoots:
     - {{ $root | quote }}
   subscribe:
-    {{- append (include "automation-runner.subscribe" . | fromJsonArray) (printf "%s/state/#" $root) | toYaml | nindent 4 }}
+    {{- $subscribe := concat (include "automation-runner.subscribe" . | fromJsonArray) (list (printf "%s/state/#" $root) (printf "%s/control/+/set" $root)) }}
+    {{- if $.Values.discovery.enabled }}
+    {{- $subscribe = append $subscribe "homeassistant/status" }}
+    {{- end }}
+    {{- $subscribe | toYaml | nindent 4 }}
   publish:
-    {{- append ($mqtt.publish | default list) (printf "%s/#" $root) | toYaml | nindent 4 }}
+    {{- $publish := append ($mqtt.publish | default list) (printf "%s/#" $root) }}
+    {{- if $.Values.discovery.enabled }}
+    {{- $publish = append $publish (printf "homeassistant/device/%s/config" $root) }}
+    {{- end }}
+    {{- $publish | toYaml | nindent 4 }}
   exports:
     subscribe:
       - {{ printf "%s/status" $root | quote }}
+      - {{ printf "%s/control/#" $root | quote }}
+    publish:
+      - {{ printf "%s/control/+/set" $root | quote }}
 {{- end }}
 {{- end }}
 {{- end }}

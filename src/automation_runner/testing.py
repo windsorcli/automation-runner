@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from automation_runner import logs, mqtt, topics, triggers, waits
+from automation_runner import controls, logs, mqtt, topics, triggers, waits
 from automation_runner.config import Config, ConfigError, MqttAccess
 from automation_runner.connection import encode
 from automation_runner.state import Store
@@ -99,11 +99,22 @@ async def _run(config: Config, events: Sequence[Message | Fire], result: Result)
     if triggers.current.state:
         triggers.current.state.loaded = True
     steps = waits.Steps(lambda: None)
+    manager = controls.Manager(
+        config.routine,
+        config.identity,
+        config.version,
+        False,
+        triggers.current.state,
+        _ignore,
+        lambda enabled: None if enabled else _disable(steps),
+    )
+    await manager.start()
+    manager.send = triggers.current.state.send
     setup = getattr(module, "setup", None)
     if setup:
         await _call(setup, result)
     for event in events:
-        await _deliver(config, event, steps, result)
+        await _deliver(config, event, steps, result, manager)
         steps.check()
         while steps.ready:
             await steps.resume_next()
@@ -113,13 +124,37 @@ async def _run(config: Config, events: Sequence[Message | Fire], result: Result)
         await _call(teardown, result)
 
 
+async def _ignore(topic: str, data: bytes, retain: bool) -> bool:
+    return True
+
+
+def _disable(steps: waits.Steps) -> None:
+    for declared in triggers.current.delay_timers:
+        declared.cancel()
+    steps.disable()
+
+
 def _time_event(timer: triggers.Timer, now: datetime) -> triggers.TimeEvent:
     return triggers.SunEvent(now, timer.sun.event) if timer.sun else triggers.TimeEvent(now)
 
 
 async def _deliver(
-    config: Config, event: Message | Fire, steps: waits.Steps, result: Result
+    config: Config,
+    event: Message | Fire,
+    steps: waits.Steps,
+    result: Result,
+    manager: controls.Manager,
 ) -> None:
+    if isinstance(event, Message) and manager.owns(event.topic):
+        data = event.payload if isinstance(event.payload, bytes) else event.payload.encode()
+
+        async def call(handler: Any, _label: str, change: object) -> None:
+            await steps.run(_call(handler, result, change))
+
+        await manager.command(event.topic, data, event.retained, call)
+        return
+    if not manager.enabled.value:
+        return
     if isinstance(event, Fire):
         now = datetime.now(config.zone)
         handlers: list[tuple[Any, object]] = [

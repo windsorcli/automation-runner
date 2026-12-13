@@ -20,6 +20,11 @@ mqtt:
       configMap: ""
       key: ca.crt
 
+discovery:
+  # Each routine with MQTT publishes one Home Assistant device message with its controls and
+  # status. Needs homeassistant in the core key mqtt.shared_roots.
+  enabled: false
+
 homeAssistantUser:
   # Creates a windsorcli/core HomeAssistantUser for each routine that uses Home Assistant.
   create: false

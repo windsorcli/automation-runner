@@ -251,6 +251,9 @@ async def restore(event):
 | `await state.delete(key)` | Removes `key`. It does nothing when the key does not exist. |
 | `state.keys()` | Returns a sorted list of the keys. |
 
+The keys that start with `control.` belong to [controls](#controls). `get`,
+`set` and `delete` raise `ValueError` for one, and `keys()` does not list it.
+
 A value is a `dict`, `list`, `str`, `int`, `float`, `bool`, or `None`.
 `None` is a value, so `state.get("k", 1)` returns `None` after
 `state.set("k", None)`. A change to the copy from `get` has no effect
@@ -299,6 +302,90 @@ Do not keep a secret, a token, or a password in state. The broker stores
 retained messages without encryption, and each user who can read the broker
 volume or run a command in the broker pod can read them. The runtime does not
 write a value to a log at the default log level.
+
+### Controls
+
+A routine declares settings that a person changes at run time, with no code
+change and no restart. A control is a number, a choice, or a switch. It needs
+an `mqtt` connection. It works over plain MQTT, and does not need Home
+Assistant.
+
+```python
+from automation_runner import controls, mqtt
+
+level = controls.number("night_level", min=0, max=100, step=5, default=20, unit="%")
+mode = controls.select("mode", options=["auto", "manual"], default="auto")
+
+
+@controls.on_change(level)
+async def apply(change):
+    await mqtt.publish("zigbee2mqtt/hall_light/set", {"brightness": change.new})
+```
+
+| Call | Effect |
+| --- | --- |
+| `controls.number(name, min=, max=, step=1, default=, unit=None)` | Declares a number from `min` to `max` in whole steps from `min`. |
+| `controls.select(name, options=, default=)` | Declares a choice of 1 to 64 different strings. |
+| `controls.switch(name, default=)` | Declares a boolean. |
+| `@controls.on_change(control)` | Calls the handler with a `ControlChange` that has `name`, `old` and `new`, after the value changes. |
+| `control.value` | The current value. It is the default until the runtime loads the stored value. |
+
+A name matches `[a-z0-9_]` and has 1 to 32 characters. A routine declares at
+most 16 controls, and the declaration runs when the file is imported. A
+declaration raises `RegistrationError` for a bad name, a duplicate name, a
+default that is not valid, or the name `enabled`.
+
+The runtime stores each value in `state` under the key `control.<name>`, so a
+value survives a reload and a restart. A value that is no longer valid, for
+example after you narrow the range, falls back to the default. The runtime
+removes the stored value of a control that the routine no longer declares.
+
+Each control has two topics:
+
+| Topic | Use |
+| --- | --- |
+| `<namespace>-<routine>/control/<name>` | The runtime publishes the value here, retained, at QoS 1. |
+| `<namespace>-<routine>/control/<name>/set` | A person or a system publishes a command here, not retained. |
+
+A switch is the text `ON` or `OFF`. A number is the decimal text, for example
+`35`. A select is the text of the option. A command that is not valid, longer
+than 64 bytes, or retained is refused: the runtime logs a warning and
+publishes the current value again. A command with the current value changes
+nothing and calls no handler. A change is stored and published first, and then
+the `on_change` handlers run in the order of declaration.
+
+Every routine with an `mqtt` connection also has the switch `enabled`, with
+the default `ON`. While it is `OFF`:
+
+- the runtime drops every trigger event, including timers and
+  `home_assistant` state changes, and cancels the delays and waits that
+  are running
+- the `status` message reports `disabled`
+- the controls still accept commands, and their `on_change` handlers still run
+
+Test it with any MQTT client:
+
+```bash
+mosquitto_pub -t automations-pico-dimmer/control/night_level/set -m 35
+```
+
+#### Discovery in Home Assistant
+
+With the chart value `discovery.enabled: true`, the runtime publishes one
+Home Assistant device discovery message to
+`homeassistant/device/<namespace>-<routine>/config`. The device has one entity
+for each control, the switch `enabled`, and a `Status` sensor. Home Assistant
+2024.11 or later reads this message. A control entity is unavailable while the
+routine is `offline`.
+
+The discovery message is not retained, because a routine MUST retain a
+topic only under its own root. The runtime sends it at each start and each time Home
+Assistant publishes `online` to `homeassistant/status`. When a routine stops
+declaring a control, the next message removes the entity.
+
+With `mqttUser.create`, the chart adds the discovery topic to the `publish`
+filters and `homeassistant/status` to the `subscribe` filters. The broker
+setup MUST allow the user to use these topics.
 
 ### Address devices by name
 
@@ -790,8 +877,9 @@ The runtime publishes a retained message to
 {"state": "running", "error": null, "last_error": null, "restart": null, "code_sha256": "…", "runtime": "python", "version": "…"}
 ```
 
-`state` is `starting`, `running`, `error` or `offline`. `offline` means that
-the process has no broker connection. The state is `error` while the last run
+`state` is `starting`, `running`, `error`, `disabled` or `offline`. `offline`
+means that the process has no broker connection. `disabled` means that the
+`enabled` switch of the routine is off and the state is not `error`. See [Controls](#controls). The state is `error` while the last run
 of a handler failed. It returns to `running` (or `starting`, before the routine
 is ready) when any handler run succeeds. `error` holds the class and the
 handler name of the failure that causes the `error` state, and is `null` in

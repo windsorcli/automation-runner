@@ -16,7 +16,7 @@ from types import ModuleType
 from typing import Any
 
 from automation_runner import config as configuration
-from automation_runner import logs, mqtt, topics, triggers, waits
+from automation_runner import controls, logs, mqtt, topics, triggers, waits
 from automation_runner.config import Config, HttpAccess
 from automation_runner.connection import Connection, Delivery
 from automation_runner.ha_connection import HomeAssistantConnection, StateChange
@@ -105,6 +105,7 @@ class Worker:
         self.connection: Connection | None = None
         self.home_assistant: HomeAssistantConnection | None = None
         self.http: Session | None = None
+        self.controls: controls.Manager | None = None
         if config.mqtt:
             self.connection = Connection(
                 config, config.mqtt, self.status, self._deliver, lambda _: self._update_ready()
@@ -118,6 +119,16 @@ class Worker:
         if self.connection:
             triggers.current.publisher = self.connection.publish
             triggers.current.state = Store(config.identity, self.connection.publish_state)
+            self.controls = controls.Manager(
+                config.routine,
+                config.identity,
+                config.version,
+                config.discovery,
+                triggers.current.state,
+                self.connection.publish_state,
+                self._enable,
+            )
+            self.connection.extra_filters = tuple(self.controls.filters)
         if config.home_assistant and config.home_assistant.connects:
             self.home_assistant = HomeAssistantConnection(
                 config,
@@ -145,6 +156,15 @@ class Worker:
         for declared in triggers.current.delay_timers:
             declared.cancel()
         self.steps.disable()
+
+    def _enable(self, enabled: bool) -> None:
+        self.status.disable(not enabled)
+        if not enabled:
+            self.disable()
+
+    @property
+    def _dropping(self) -> bool:
+        return self.controls is not None and not self.controls.enabled.value
 
     def _wake(self) -> None:
         # A dispatcher with items in the queue looks at the ended waits before the next item.
@@ -211,6 +231,10 @@ class Worker:
 
     async def _handle(self, item: Delivery | Tick | StateChange | waits.TimerTick) -> bool:
         """Call the handlers of an item; return False for an item that is not handled."""
+        if self._dropping and isinstance(item, StateChange | Tick | waits.TimerTick):
+            if isinstance(item, Tick):
+                self.pending.discard(item.timer)
+            return True
         if isinstance(item, StateChange):
             for state_subscription in triggers.current.state_subscriptions:
                 if item.entity_id in state_subscription.entity_ids:
@@ -230,6 +254,16 @@ class Worker:
         # The broker sends an old connection's unacknowledged messages again.
         if self.connection is None or item.session != self.connection.session:
             return True
+        if self.controls is not None:
+            if self.controls.owns(item.topic):
+                await self.controls.command(item.topic, item.payload, item.retain, self._step)
+                self.connection.ack(item)
+                return True
+            if self.controls.is_status(item.topic) and item.payload == b"online":
+                await self.controls.rediscover()
+            if self._dropping:
+                self.connection.ack(item)
+                return True
         matching = [
             subscription
             for subscription in triggers.current.subscriptions
@@ -351,6 +385,8 @@ class Worker:
         if self.connection:
             await self.connection.connected.wait()
             await self._load_state()
+            if self.controls:
+                await self.controls.start()
         if self.home_assistant:
             await self.home_assistant.connected.wait()
         setup = getattr(module, "setup", None)

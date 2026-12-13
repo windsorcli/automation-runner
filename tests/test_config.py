@@ -112,3 +112,8 @@ def test_reads_the_weather_connection() -> None:
     assert plain.location_dir == Path("/etc/automation/location")
     loaded = config.load(env(AUTOMATION_WEATHER="true", AUTOMATION_LOCATION_DIR="/home/loc"))
     assert (loaded.weather, loaded.location_dir) == (True, Path("/home/loc"))
+
+
+def test_reads_the_discovery_flag() -> None:
+    assert config.load(env()).discovery is False
+    assert config.load(env(AUTOMATION_DISCOVERY="true")).discovery is True

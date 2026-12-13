@@ -16,6 +16,13 @@
         "create": {"type": "boolean"}
       }
     },
+    "discovery": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"}
+      }
+    },
     "homeAssistantUser": {
       "type": "object",
       "additionalProperties": false,

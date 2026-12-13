@@ -26,6 +26,7 @@ tests:
             - homeassistant-events/mobile_app_notification_action
             - homeassistant-events/tag_scanned
             - automations-garage/state/#
+            - automations-garage/control/+/set
 
   - it: puts the event types and the relay filters in the pod
     template: deployment.yaml
@@ -58,6 +59,7 @@ tests:
             - lutron2mqtt/+/+/action
             - homeassistant-events/tag_scanned
             - automations-garage/state/#
+            - automations-garage/control/+/set
 
   - it: fails the render for events with no mqtt connection
     template: deployment.yaml
