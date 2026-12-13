@@ -4,12 +4,14 @@ import inspect
 import math
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, tzinfo
 from pathlib import Path
 from typing import Any
 
+from automation_runner.location import Location
 from automation_runner.resolver import ROOMS_FILE, Resolver
 from automation_runner.schedule import Cron
+from automation_runner.solar import SunSchedule
 
 Handler = Callable[[Any], Awaitable[object]]
 Publisher = Callable[[str, Any, bool], Awaitable[bool]]
@@ -24,6 +26,13 @@ class TimeEvent:
     """The event of an interval or cron trigger."""
 
     scheduled_at: datetime
+
+
+@dataclass(frozen=True)
+class SunEvent(TimeEvent):
+    """The event of a sun trigger; `scheduled_at` is the sun event plus the offset."""
+
+    event: str
 
 
 @dataclass(frozen=True)
@@ -50,15 +59,18 @@ class StateSubscription:
 
 @dataclass(frozen=True)
 class Timer:
-    """A handler for an interval or a cron expression."""
+    """A handler for an interval, a cron expression, or a sun event."""
 
     handler: Handler
     seconds: float | None = None
     cron: Cron | None = None
+    sun: SunSchedule | None = None
 
     @property
     def label(self) -> str:
         """Name of the trigger in logs."""
+        if self.sun:
+            return self.sun.label
         return f"cron {self.cron.expression}" if self.cron else f"every {self.seconds}s"
 
 
@@ -77,6 +89,9 @@ class Registry:
         self.home_assistant_session: Any = None
         self.http_session: Any = None
         self.weather: Any = None
+        self.location_dir = Path("/etc/automation/location")
+        self.zone: tzinfo = UTC
+        self.location: Location | None = None
         self.routine = ""
         self.declared = subscribe
         self.declared_entities = entities

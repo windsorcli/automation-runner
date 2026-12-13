@@ -95,6 +95,7 @@ and gets its own copy.
 | `@home_assistant.on_state(entity_id)` | A `StateChange` with `entity_id`, `old`, `new` and `replayed`. See [React to state changes](#react-to-state-changes). |
 | `@every(seconds=...)` | `scheduled_at`. The minimum interval is 1 second. |
 | `@cron(expression)` | `scheduled_at`. |
+| `@sun.on(event, offset=None)` | A `SunEvent` with `scheduled_at` and `event`. See [Follow the sun](#follow-the-sun). |
 | `@timer` | `scheduled_at`. The handler runs one time for each `start`. See [Timers and waits](#timers-and-waits). |
 
 Each handler is an `async` function. The filter of `mqtt.on` must be
@@ -587,6 +588,63 @@ ready.
 The `test` command has no `http` connection, so `http.client` raises
 `RegistrationError` there.
 
+### Follow the sun
+
+The `sun` module runs a handler at dawn, sunrise, noon, sunset, or dusk. The
+runtime computes the times from the home location, with no Home Assistant and
+no network. It reads the location from the files `latitude` and `longitude` in
+`/etc/automation/location`, as the [weather](#get-the-weather) module does.
+
+```python
+from automation_runner import devices, sun
+
+porch = devices.ref("Porch light")
+
+
+@sun.on("sunset", offset="-30m")
+async def porch_on(event: sun.SunEvent) -> None:
+    await porch.publish("light_switch", "ON")
+
+
+@sun.on("sunrise")
+async def porch_off(event: sun.SunEvent) -> None:
+    await porch.publish("light_switch", "OFF")
+```
+
+| Call | Result |
+| --- | --- |
+| `@sun.on(event, offset=None)` | Runs the handler each day at the event plus the offset. |
+| `sun.next(event, offset=None)` | The next time, as an aware `datetime` in the zone of `TZ`. It is `None` when the event does not occur in the next 366 days. |
+| `sun.is_up()` | `True` when the center of the sun is above the horizon of sunrise and sunset. |
+
+| Event | Sun elevation |
+| --- | --- |
+| `dawn` | -6° before sunrise |
+| `sunrise` | -0.833° rising |
+| `noon` | the highest point |
+| `sunset` | -0.833° setting |
+| `dusk` | -6° after sunset |
+
+An offset is a `datetime.timedelta`, or a string with an optional sign, a
+number, and the unit `s`, `m`, or `h`, for example `"-30m"` or `"+1h"`. Its
+absolute value is at most 6 hours. A wrong event or offset raises
+`RegistrationError` at import. The handler gets a `SunEvent`; its
+`scheduled_at` is the time of the sun event plus the offset, in the zone of
+`TZ`.
+
+The runtime puts a sun handler on the same timer path as `cron`. It does not
+run a time that passes while the worker is not running. A reload computes the
+times again. When a day has no sunrise or no sunset, the runtime uses the next
+day that has one. When an event does not occur in the next 366 days, the runtime
+logs an error at start and does not run the handler.
+
+The routine fails at import with `RegistrationError` when `sun.on` finds no
+valid location. `sun.next` and `sun.is_up` raise `RuntimeError` in that case.
+A routine that does not use `sun` needs no location. Two decimals of latitude
+and longitude are enough: a change of 0.01° moves the times by less than 5
+seconds. The times can differ from those of Home Assistant by up to 1 minute.
+The runtime does not use the elevation of the home or the horizon of the site.
+
 ### Get the weather
 
 Add `weather: {}` under `connections` in the routine. The chart then allows
@@ -649,7 +707,7 @@ PYTHONPATH=src uv run python -m automation_runner test hall-lights.py \
 {"topic": "zigbee2mqtt/hall_light/set", "payload": {"brightness_step": -40}, "retain": false}
 ```
 
-`--fire <function>` fires the `every`, `cron`, or `timer` handler with that
+`--fire <function>` fires the `every`, `cron`, `sun`, or `timer` handler with that
 function name, for example `--fire lights_off`. Messages go first, then fires.
 A timer that a handler starts does not run by itself. The run checks each
 `wait_for` condition after each event. Before `teardown`, it cancels each
@@ -658,11 +716,14 @@ wait that did not end.
 deployment: a publish outside `--publish` and the routine's own topics
 prints with `"refused": true`. Without them, the run accepts any valid topic.
 
+`--location <folder>` gives the folder with the files `latitude` and
+`longitude` for `sun` calls.
+
 `--rooms <file>` gives the rooms file for `devices` calls. A `--message`
 on `<bridge>/bridge/devices` sets the device list of that bridge.
 
 In a pytest test, call `automation_runner.testing.run_routine(path, events)`.
-Its `rooms` argument is the rooms file.
+Its `rooms` argument is the rooms file, and `location` is the location folder.
 It returns `Result.published` and `Result.errors`.
 
 ## What the runtime does
@@ -730,7 +791,7 @@ exception message, because it can hold message data. Set
 | `AUTOMATION_MQTT_PORT` | Replaces the port in the `port` file. |
 | `AUTOMATION_HOME_ASSISTANT` | `{"services": [...], "entities": [...]}`. At most 64 services and 256 entities. Leave it unset for a routine without Home Assistant. |
 | `AUTOMATION_HOME_ASSISTANT_SECRET_DIR` | Replaces `/etc/automation/home-assistant`. |
-| `TZ` | The time zone for `cron`. The default is UTC. |
+| `TZ` | The time zone for `cron` and `sun`. The default is UTC. |
 | `AUTOMATION_LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. The default is `INFO`. |
 
 | Mount | Content |
