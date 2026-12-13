@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from automation_runner import logs, mqtt, topics, triggers
+from automation_runner import logs, mqtt, topics, triggers, waits
 from automation_runner.config import Config, ConfigError, MqttAccess
 from automation_runner.connection import encode
 from automation_runner.state import Store
@@ -31,7 +31,7 @@ class Message:
 
 @dataclass(frozen=True)
 class Fire:
-    """A test event: a fire of the interval or cron handler with this function name."""
+    """A test event: a fire of the interval, cron, or timer handler with this function name."""
 
     handler: str
 
@@ -98,31 +98,51 @@ async def _run(config: Config, events: Sequence[Message | Fire], result: Result)
     module = load_entry(config)
     if triggers.current.state:
         triggers.current.state.loaded = True
+    steps = waits.Steps(lambda: None)
     setup = getattr(module, "setup", None)
     if setup:
         await _call(setup, result)
     for event in events:
-        if isinstance(event, Fire):
-            timers = [t for t in triggers.current.timers if t.handler.__name__ == event.handler]
-            if not timers:
-                raise LookupError(f"no every() or cron() handler named {event.handler!r}")
-            tick = triggers.TimeEvent(datetime.now(config.zone))
-            for timer in timers:
-                await _call(timer.handler, result, tick)
-            continue
-        raw = event.payload if isinstance(event.payload, bytes) else event.payload.encode()
-        bridge = triggers.current.resolver.bridge_of(event.topic)
-        if bridge is not None:
-            triggers.current.resolver.update(bridge, raw)
-        message = mqtt.Message(event.topic, parse_payload(raw), raw, event.retained)
-        for subscription in list(triggers.current.subscriptions):
-            if topics.matches(subscription.topic_filter, event.topic) and (
-                subscription.retained or not event.retained
-            ):
-                await _call(subscription.handler, result, message)
+        await _deliver(config, event, steps, result)
+        steps.check()
+        while steps.ready:
+            await steps.resume_next()
+    await steps.close(10.0)
     teardown = getattr(module, "teardown", None)
     if teardown:
         await _call(teardown, result)
+
+
+async def _deliver(
+    config: Config, event: Message | Fire, steps: waits.Steps, result: Result
+) -> None:
+    if isinstance(event, Fire):
+        now = datetime.now(config.zone)
+        handlers: list[tuple[Any, object]] = [
+            (t.handler, triggers.TimeEvent(now))
+            for t in triggers.current.timers
+            if t.handler.__name__ == event.handler
+        ]
+        handlers += [
+            (t.handler, waits.TimerEvent(now))
+            for t in triggers.current.delay_timers
+            if t.handler.__name__ == event.handler
+        ]
+        if not handlers:
+            raise LookupError(f"no every(), cron(), or timer handler named {event.handler!r}")
+        for handler, tick in handlers:
+            await steps.run(_call(handler, result, tick))
+        return
+    raw = event.payload if isinstance(event.payload, bytes) else event.payload.encode()
+    bridge = triggers.current.resolver.bridge_of(event.topic)
+    if bridge is not None:
+        triggers.current.resolver.update(bridge, raw)
+    message = mqtt.Message(event.topic, parse_payload(raw), raw, event.retained)
+    for subscription in list(triggers.current.subscriptions):
+        if topics.matches(subscription.topic_filter, event.topic) and (
+            subscription.retained or not event.retained
+        ):
+            await steps.run(_call(subscription.handler, result, message))
 
 
 def run_routine(
@@ -142,7 +162,9 @@ def run_routine(
     routine's own topics is recorded with `accepted` false and returns False.
     A handler error is collected in `Result.errors` and the run continues.
     A message on `<bridge>/bridge/devices` also updates the device list, and
-    `rooms` is the rooms file for `devices` calls.
+    `rooms` is the rooms file for `devices` calls. A `wait_for` condition is
+    checked after each event. A started timer does not run; a `Fire` event
+    calls its handler. Each wait that did not end is cancelled before `teardown`.
     """
     routine = routine.resolve()
     try:

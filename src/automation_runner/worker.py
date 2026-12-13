@@ -16,7 +16,7 @@ from types import ModuleType
 from typing import Any
 
 from automation_runner import config as configuration
-from automation_runner import logs, mqtt, topics, triggers
+from automation_runner import logs, mqtt, topics, triggers, waits
 from automation_runner.config import Config
 from automation_runner.connection import Connection, Delivery
 from automation_runner.ha_connection import HomeAssistantConnection, StateChange
@@ -43,6 +43,14 @@ class Tick:
     event: triggers.TimeEvent
 
 
+@dataclass(frozen=True)
+class Wake:
+    """Makes an idle dispatcher continue a handler whose wait ended."""
+
+
+Item = Delivery | Tick | StateChange | waits.TimerTick | Wake
+
+
 def parse_payload(raw: bytes) -> Any:
     """Return parsed JSON when the bytes are JSON, else a string."""
     try:
@@ -67,6 +75,7 @@ def load_entry(config: Config) -> ModuleType:
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     spec.loader.exec_module(module)
+    triggers.current.imported = True
     for hook in ("setup", "teardown"):
         if hasattr(module, hook):
             triggers.check_handler(getattr(module, hook))
@@ -82,7 +91,8 @@ class Worker:
         self.status = Status(
             code_sha256, config.version, os.environ.get("AUTOMATION_RESTART_CAUSE") or None
         )
-        self.queue: asyncio.Queue[Delivery | Tick | StateChange] = asyncio.Queue()
+        self.queue: asyncio.Queue[Item] = asyncio.Queue()
+        self.steps = waits.Steps(self._wake)
         self.stopping = asyncio.Event()
         self.marker = configuration.ready_marker()
         self.heartbeat = configuration.heartbeat_file()
@@ -112,10 +122,22 @@ class Worker:
                 on_state=self.queue.put_nowait,
             )
             triggers.current.home_assistant_session = self.home_assistant
+        triggers.current.enqueue = self.queue.put_nowait
 
     def stop(self) -> None:
         """Ask the worker to run `teardown` and exit."""
         self.stopping.set()
+
+    def disable(self) -> None:
+        """Cancel each timer, and end each wait with `RoutineDisabled`."""
+        for declared in triggers.current.delay_timers:
+            declared.cancel()
+        self.steps.disable()
+
+    def _wake(self) -> None:
+        # A dispatcher with items in the queue looks at the ended waits before the next item.
+        if self.queue.empty():
+            self.queue.put_nowait(Wake())
 
     def _update_ready(self) -> None:
         connected = (self.connection is None or self.connection.connected.is_set()) and (
@@ -155,6 +177,9 @@ class Worker:
             await function(*args)
             self.status.succeeded()
             return True
+        except waits.RoutineDisabled:
+            logger.info("%s stopped: the routine is disabled", function.__name__)
+            return False
         except (Exception, asyncio.CancelledError) as error:
             # A cancel of this task passes; one from inside the handler is its error.
             task = asyncio.current_task()
@@ -167,19 +192,32 @@ class Worker:
             logs.handler_name.reset(handler)
             logs.trigger_name.reset(source)
 
-    async def _handle(self, item: Delivery | Tick | StateChange) -> None:
+    async def _step(
+        self, function: Callable[..., Awaitable[object]], trigger: str, *args: object
+    ) -> None:
+        await self.steps.run(self._call(function, trigger, *args))
+
+    async def _handle(self, item: Delivery | Tick | StateChange | waits.TimerTick) -> bool:
+        """Call the handlers of an item; return False for an item that is not handled."""
         if isinstance(item, StateChange):
             for state_subscription in triggers.current.state_subscriptions:
                 if item.entity_id in state_subscription.entity_ids:
-                    await self._call(state_subscription.handler, state_subscription.label, item)
-            return
+                    await self._step(state_subscription.handler, state_subscription.label, item)
+            return True
         if isinstance(item, Tick):
             self.pending.discard(item.timer)
-            await self._call(item.timer.handler, item.timer.label, item.event)
-            return
+            await self._step(item.timer.handler, item.timer.label, item.event)
+            return True
+        if isinstance(item, waits.TimerTick):
+            due = item.timer.take(item)
+            if due is None:
+                return False
+            event = waits.TimerEvent(due.astimezone(self.config.zone))
+            await self._step(item.timer.handler, item.timer.label, event)
+            return True
         # The broker sends an old connection's unacknowledged messages again.
         if self.connection is None or item.session != self.connection.session:
-            return
+            return True
         matching = [
             subscription
             for subscription in triggers.current.subscriptions
@@ -191,8 +229,9 @@ class Worker:
             payload = parse_payload(item.payload)
             message = mqtt.Message(item.topic, payload, item.payload, item.retain)
             for subscription in matching:
-                await self._call(subscription.handler, f"mqtt {subscription.topic_filter}", message)
+                await self._step(subscription.handler, f"mqtt {subscription.topic_filter}", message)
         self.connection.ack(item)
+        return True
 
     async def _timer(self, timer: triggers.Timer) -> None:
         zone = self.config.zone
@@ -300,13 +339,23 @@ class Worker:
         timers.append(asyncio.create_task(self._check_refs()))
         try:
             while not self.stopping.is_set():
+                if self.steps.ready:
+                    self.busy = True
+                    await self.steps.resume_next()
+                    self.busy = False
+                    continue
                 item = await self.queue.get()
+                if isinstance(item, Wake):
+                    continue
                 self.busy = True
-                await self._handle(item)
+                if await self._handle(item):
+                    self.steps.check()
                 self.busy = False
         finally:
             for task in timers:
                 task.cancel()
+            for declared in triggers.current.delay_timers:
+                declared.cancel()
 
     async def _stop_dispatch(self, dispatch: asyncio.Task[None]) -> None:
         # An idle dispatcher stops at once; a running handler gets time to return.
@@ -347,6 +396,7 @@ class Worker:
         beat.cancel()
         self.marker.unlink(missing_ok=True)
         await self._stop_dispatch(tasks[0])
+        await self.steps.close(HANDLER_STOP_SECONDS)
         await self._teardown()
         if self.connection:
             self.connection.close()

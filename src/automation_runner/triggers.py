@@ -80,6 +80,9 @@ class Registry:
         self.state_subscriptions: list[StateSubscription] = []
         self.subscriptions: list[Subscription] = []
         self.timers: list[Timer] = []
+        self.delay_timers: list[Any] = []
+        self.enqueue: Callable[[Any], None] | None = None
+        self.imported = False
         self.publisher: Publisher | None = None
         self.state: Any = None
 
