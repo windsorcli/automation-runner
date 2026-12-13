@@ -76,10 +76,26 @@ tests:
                 secretName: mqtt-user-pico-dimmer
                 defaultMode: 0440
                 optional: true
+            - name: rooms
+              configMap:
+                name: home-rooms
+                optional: true
             - name: tmp
               emptyDir:
                 medium: Memory
                 sizeLimit: 16Mi
+
+  - it: mounts the rooms file as a folder
+    documentIndex: 1
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: rooms
+            mountPath: /etc/automation/rooms
+            readOnly: true
+      - notExists:
+          path: spec.template.spec.containers[0].volumeMounts[?(@.name == "rooms")].subPath
 
   - it: mounts the Secret that secretName names
     documentIndex: 0
@@ -122,7 +138,7 @@ tests:
     asserts:
       - lengthEqual:
           path: spec.template.spec.volumes
-          count: 2
+          count: 3
       - lengthEqual:
           path: spec.template.spec.containers[0].env
           count: 3
@@ -165,7 +181,7 @@ tests:
           any: true
       - lengthEqual:
           path: spec.template.spec.volumes
-          count: 3
+          count: 4
 
   - it: mounts the CA from a ConfigMap
     documentIndex: 0
@@ -222,7 +238,7 @@ tests:
     asserts:
       - lengthEqual:
           path: spec.template.spec.volumes
-          count: 2
+          count: 3
       - lengthEqual:
           path: spec.template.spec.containers[0].env
           count: 3

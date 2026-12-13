@@ -55,6 +55,7 @@ class Config:
     mqtt_port: int | None = None
     home_assistant: HomeAssistantAccess | None = None
     home_assistant_secret_dir: Path = Path("/etc/automation/home-assistant")
+    rooms_file: Path = Path("/etc/automation/rooms/rooms.yaml")
 
     @property
     def identity(self) -> str:
@@ -175,4 +176,5 @@ def load(env: Mapping[str, str] = os.environ) -> Config:
         home_assistant_secret_dir=Path(
             env.get("AUTOMATION_HOME_ASSISTANT_SECRET_DIR", "/etc/automation/home-assistant")
         ),
+        rooms_file=Path(env.get("AUTOMATION_ROOMS_FILE", "/etc/automation/rooms/rooms.yaml")),
     )

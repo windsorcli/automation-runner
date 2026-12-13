@@ -5,8 +5,10 @@ import math
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
+from automation_runner.resolver import ROOMS_FILE, Resolver
 from automation_runner.schedule import Cron
 
 Handler = Callable[[Any], Awaitable[object]]
@@ -50,8 +52,12 @@ class Timer:
 class Registry:
     """What one worker knows about its routine."""
 
-    def __init__(self, subscribe: tuple[str, ...] | None = None) -> None:
+    def __init__(
+        self, subscribe: tuple[str, ...] | None = None, rooms_file: Path | None = ROOMS_FILE
+    ) -> None:
         """Take the declared subscribe filters, or None without an MQTT connection."""
+        self.resolver = Resolver(subscribe, rooms_file)
+        self.device_refs: list[Any] = []
         self.home_assistant_session: Any = None
         self.declared = subscribe
         self.subscriptions: list[Subscription] = []
