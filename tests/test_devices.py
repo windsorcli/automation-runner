@@ -249,7 +249,7 @@ def test_publish_sends_to_each_member_in_order(grouped: triggers.Registry) -> No
 
 
 def test_publish_returns_the_refused_members(grouped: triggers.Registry) -> None:
-    sent = collect(grouped, {"tuya2mqtt/p1/switch_1/set"})
+    sent = collect(grouped, frozenset({"tuya2mqtt/p1/switch_1/set"}))
     refused = asyncio.run(devices.in_area("kitchen").publish("switch_1", 1))
     assert [d.name for d in refused] == ["Kitchen Plug"]
     assert [t for t, _ in sent] == ["tuya2mqtt/p2/switch_1/set"]
