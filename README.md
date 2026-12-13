@@ -502,6 +502,7 @@ from automation_runner import devices, home_assistant
 
 garage = devices.ref("Garage door")
 
+
 @home_assistant.on_event("mobile_app_notification_action", action="CLOSE_GARAGE")
 async def close_garage(event: home_assistant.HomeAssistantEvent) -> None:
     await garage.publish("control", "close")

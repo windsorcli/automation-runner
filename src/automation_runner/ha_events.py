@@ -2,7 +2,6 @@
 
 import functools
 import logging
-import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -12,9 +11,6 @@ from automation_runner import topics, triggers
 from automation_runner.triggers import Handler, RegistrationError, Subscription
 
 RELAY_ROOT = "homeassistant-events"
-EVENT_TYPE = re.compile(r"[a-z0-9_]{1,64}")
-REFUSED_TYPES = frozenset({"state_changed", "call_service"})
-MAX_EVENT_TYPES = 16
 _ORIGINS = ("LOCAL", "REMOTE")
 
 logger = logging.getLogger("runtime")
@@ -55,12 +51,7 @@ def parse(payload: object) -> HomeAssistantEvent | None:
 
 
 def on_event(event_type: str, **match: Any) -> Callable[[Handler], Handler]:
-    """Call the handler for each relayed event of one type.
-
-    The type must be in `connections.home-assistant.events`. Each keyword argument must
-    equal the item of the event `data` with the same key, else the handler is not called.
-    A message that is not a valid event goes to no handler.
-    """
+    """Call the handler for each relayed event whose data equals each keyword argument."""
     declared = triggers.current.declared_events
     if declared is None:
         raise RegistrationError("the routine has no Home Assistant connection")
