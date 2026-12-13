@@ -22,7 +22,7 @@ Delay = float | int | timedelta
 Condition = Callable[[], object]
 
 
-class RoutineDisabled(Exception):  # noqa: N818
+class RoutineDisabled(Exception):
     """The routine was disabled while the handler waited."""
 
 
