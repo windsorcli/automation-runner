@@ -17,6 +17,7 @@ class Status:
         self.restart = restart
         self.state = "starting"
         self.ready = False
+        self.is_disabled = False
         self.error: dict[str, str | None] | None = None
         self.last_error: dict[str, str | None] | None = None
         self.on_change: Callable[[], None] = lambda: None
@@ -45,6 +46,12 @@ class Status:
         if changed:
             self.on_change()
 
+    def disable(self, disabled: bool) -> None:
+        """Report the state `disabled` while the switch `enabled` of the routine is off."""
+        if disabled != self.is_disabled:
+            self.is_disabled = disabled
+            self.on_change()
+
     def offline(self) -> str:
         """Return the message for a worker that is no longer connected."""
         return self.payload("offline")
@@ -53,7 +60,7 @@ class Status:
         """Return the retained JSON message."""
         return json.dumps(
             {
-                "state": state or self.state,
+                "state": state or ("disabled" if self.is_disabled else self.state),
                 "error": self.error,
                 "last_error": self.last_error,
                 "restart": self.restart,

@@ -92,6 +92,7 @@ class Config:
     http: HttpAccess | None = None
     http_secret_dir: Path = Path("/etc/automation/http")
     weather: bool = False
+    discovery: bool = False
     location_dir: Path = Path("/etc/automation/location")
 
     @property
@@ -257,5 +258,6 @@ def load(env: Mapping[str, str] = os.environ) -> Config:
         http=_http_access(env.get("AUTOMATION_HTTP")),
         http_secret_dir=Path(env.get("AUTOMATION_HTTP_SECRET_DIR", "/etc/automation/http")),
         weather=_flag(env, "AUTOMATION_WEATHER"),
+        discovery=_flag(env, "AUTOMATION_DISCOVERY"),
         location_dir=Path(env.get("AUTOMATION_LOCATION_DIR", "/etc/automation/location")),
     )

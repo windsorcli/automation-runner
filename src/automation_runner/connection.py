@@ -147,6 +147,8 @@ class Connection:
         self.connected = asyncio.Event()
         self.subscribing = True
         self.state_subscribed = False
+        self.extra_filters: tuple[str, ...] = ()
+        self.control_prefix = f"{config.identity}/control/"
         self._client: aiomqtt.Client | None = None
         self._refused: set[int] = set()
         self._closing = asyncio.Event()
@@ -177,7 +179,7 @@ class Connection:
         return await self._send(topic, encode(payload), retain)
 
     async def publish_state(self, topic: str, data: bytes, retain: bool) -> bool:
-        """Send a state message through the rate limit; only the state module calls this."""
+        """Send a message through the rate limit only; the state and controls modules call this."""
         return await self._send(topic, data, retain)
 
     async def _send(self, topic: str, data: bytes, retain: bool) -> bool:
@@ -261,13 +263,19 @@ class Connection:
         if not self.state_subscribed:
             logger.error("the broker refused the subscription to the state topics")
             self.status.failed("SubscriptionRefused")
+        for topic_filter in self.extra_filters:
+            codes = await client.subscribe(topic_filter, qos=1)
+            if any(getattr(code, "value", code) >= 128 for code in codes):
+                logger.error("the broker refused the subscription to %r", topic_filter)
+                self.status.failed("SubscriptionRefused")
 
     async def _receive(self, client: aiomqtt.Client) -> None:
         async for message in client.messages:
             topic = str(message.topic)
             payload = message.payload if isinstance(message.payload, bytes) else b""
             identifiers = getattr(message.properties, "SubscriptionIdentifier", [])
-            duplicate = not topic.startswith(self.state_prefix) and is_duplicate(
+            internal = topic.startswith((self.state_prefix, self.control_prefix))
+            duplicate = not internal and is_duplicate(
                 self.access.subscribe, topic, identifiers, self._refused
             )
             self.deliver(

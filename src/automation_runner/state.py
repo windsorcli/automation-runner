@@ -13,6 +13,7 @@ from automation_runner.connection import PublishError
 MAX_VALUE_BYTES = 16 * 1024
 MAX_KEYS = 256
 MAX_TOTAL_BYTES = 256 * 1024
+CONTROL_PREFIX = "control."
 _KEY = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 
 Sender = Callable[[str, bytes, bool], Awaitable[bool]]
@@ -126,24 +127,32 @@ def _store() -> Store:
     return store
 
 
+def _user_key(key: str) -> None:
+    if isinstance(key, str) and key.startswith(CONTROL_PREFIX):
+        raise ValueError(f"keys that start with {CONTROL_PREFIX!r} are for the controls module")
+
+
 def get(key: str, default: Any = None) -> Any:
     """Return a copy of the value of `key`, or `default` when the key does not exist."""
+    _user_key(key)
     return _store().get(key, default)
 
 
 async def set(key: str, value: Any) -> None:  # noqa: A001
     """Store a JSON value for `key`; raises `PublishError` when the broker does not take it."""
+    _user_key(key)
     await _store().set(key, value)
 
 
 async def delete(key: str) -> None:
     """Remove `key`; does nothing when the key does not exist."""
+    _user_key(key)
     await _store().delete(key)
 
 
 def keys() -> list[str]:
     """Return a sorted list of the keys."""
-    return _store().keys()
+    return [key for key in _store().keys() if not key.startswith(CONTROL_PREFIX)]
 
 
 __all__ = ["PublishError", "delete", "get", "keys", "set"]
