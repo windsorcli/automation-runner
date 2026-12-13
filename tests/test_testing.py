@@ -107,3 +107,28 @@ def test_cli_bad_time_zone(
     monkeypatch.setenv("TZ", "Not/AZone")
     assert entry.main(["test", str(routine)]) == 2
     assert "error:" in capsys.readouterr().err
+
+
+STATE_ROUTINE = """
+from automation_runner import cron, mqtt, state
+
+
+@cron("0 23 * * *")
+async def save(event):
+    await state.set("seen", {"n": 1})
+    await mqtt.publish("automations-hall/state/seen", "x", retain=True)
+    await mqtt.publish("lights/hall/set", state.get("seen"))
+"""
+
+
+def test_state_calls_work_in_a_test_run(tmp_path: Path) -> None:
+    path = tmp_path / "hall.py"
+    path.write_text(STATE_ROUTINE)
+    result = run_routine(path, [Fire("save")])
+    assert result.errors == []
+    assert [(p.topic, p.retain, p.accepted) for p in result.published] == [
+        ("automations-hall/state/seen", True, True),
+        ("automations-hall/state/seen", True, False),
+        ("lights/hall/set", False, True),
+    ]
+    assert result.published[2].payload == {"n": 1}

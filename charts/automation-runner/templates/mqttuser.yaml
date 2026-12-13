@@ -21,10 +21,8 @@ spec:
   consumer: false
   topicRoots:
     - {{ $root | quote }}
-  {{- with $mqtt.subscribe }}
   subscribe:
-    {{- toYaml . | nindent 4 }}
-  {{- end }}
+    {{- append ($mqtt.subscribe | default list) (printf "%s/state/#" $root) | toYaml | nindent 4 }}
   publish:
     {{- append ($mqtt.publish | default list) (printf "%s/#" $root) | toYaml | nindent 4 }}
   exports:
