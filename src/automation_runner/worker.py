@@ -247,6 +247,10 @@ class Worker:
         store: Store | None = triggers.current.state
         if store is None:
             return
+        if self.connection and not self.connection.state_subscribed:
+            # No load is possible, and a write could replace the stored values.
+            store.unavailable = True
+            return
         started = time.monotonic()
         store.last_load_message = started
         while True:

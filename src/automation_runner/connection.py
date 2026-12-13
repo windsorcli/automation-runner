@@ -146,6 +146,7 @@ class Connection:
         self.session = 0
         self.connected = asyncio.Event()
         self.subscribing = True
+        self.state_subscribed = False
         self._client: aiomqtt.Client | None = None
         self._refused: set[int] = set()
         self._closing = asyncio.Event()
@@ -256,7 +257,8 @@ class Connection:
                 logger.error("the broker refused the subscription to %r", topic_filter)
                 self.status.failed("SubscriptionRefused")
         codes = await client.subscribe(f"{self.state_prefix}#", qos=1)
-        if any(getattr(code, "value", code) >= 128 for code in codes):
+        self.state_subscribed = not any(getattr(code, "value", code) >= 128 for code in codes)
+        if not self.state_subscribed:
             logger.error("the broker refused the subscription to the state topics")
             self.status.failed("SubscriptionRefused")
 

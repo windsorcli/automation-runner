@@ -241,6 +241,7 @@ def test_code_files_do_not_hide_the_standard_library(local_config: Config) -> No
 def state_worker(config: Config, acked: list[int]) -> Worker:
     worker = Worker(config, "hash")
     assert worker.connection
+    worker.connection.state_subscribed = True
     worker.connection.ack = lambda delivery: acked.append(delivery.mid)  # type: ignore[method-assign]
     return worker
 
@@ -326,3 +327,18 @@ def test_the_load_ends_at_the_maximum_and_logs_a_warning(
 def test_a_routine_with_no_mqtt_connection_has_no_state(local_config: Config) -> None:
     Worker(local_config, "hash")
     assert triggers.current.state is None
+
+
+def test_state_stays_unavailable_when_the_broker_refuses_the_subscription(config: Config) -> None:
+    async def run() -> None:
+        worker = state_worker(config, [])
+        assert worker.connection
+        worker.connection.state_subscribed = False
+        await worker._load_state()
+
+    asyncio.run(run())
+    store = triggers.current.state
+    assert store
+    assert not store.loaded
+    with pytest.raises(RuntimeError, match="refused the subscription"):
+        store.keys()

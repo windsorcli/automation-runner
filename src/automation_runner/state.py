@@ -32,6 +32,7 @@ class Store:
         self.prefix = f"{identity}/state/"
         self.send = send
         self.loaded = False
+        self.unavailable = False
         self.last_load_message = 0.0
         self._values: dict[str, Any] = {}
         self._sizes: dict[str, int] = {}
@@ -66,6 +67,8 @@ class Store:
             raise ValueError(f"the values are above {MAX_TOTAL_BYTES} bytes in total")
 
     def _ready(self) -> None:
+        if self.unavailable:
+            raise RuntimeError("state is not available: the broker refused the subscription")
         if not self.loaded:
             raise RuntimeError("state is not available before the runtime calls setup")
 
