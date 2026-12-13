@@ -386,6 +386,15 @@ def test_status_reports_disabled_until_the_switch_is_on() -> None:
     assert seen == [1, 1]
 
 
+def test_status_keeps_error_while_disabled() -> None:
+    from automation_runner.status import Status
+
+    status = Status("hash", "1")
+    status.disable(True)
+    status.failed("ValueError")
+    assert json.loads(status.payload())["state"] == "error"
+
+
 def test_worker_drops_triggers_while_disabled_and_keeps_the_control_topics(
     config: Config,
 ) -> None:

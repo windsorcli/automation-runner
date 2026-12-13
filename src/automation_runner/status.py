@@ -47,7 +47,7 @@ class Status:
             self.on_change()
 
     def disable(self, disabled: bool) -> None:
-        """Report the state `disabled` while the switch `enabled` of the routine is off."""
+        """Report `disabled` while the switch `enabled` is off, unless the state is `error`."""
         if disabled != self.is_disabled:
             self.is_disabled = disabled
             self.on_change()
@@ -58,9 +58,10 @@ class Status:
 
     def payload(self, state: str | None = None) -> str:
         """Return the retained JSON message."""
+        shown = "disabled" if self.is_disabled and self.state != "error" else self.state
         return json.dumps(
             {
-                "state": state or ("disabled" if self.is_disabled else self.state),
+                "state": state or shown,
                 "error": self.error,
                 "last_error": self.last_error,
                 "restart": self.restart,

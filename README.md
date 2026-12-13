@@ -879,7 +879,7 @@ The runtime publishes a retained message to
 
 `state` is `starting`, `running`, `error`, `disabled` or `offline`. `offline`
 means that the process has no broker connection. `disabled` means that the
-`enabled` switch of the routine is off. See [Controls](#controls). The state is `error` while the last run
+`enabled` switch of the routine is off and the state is not `error`. See [Controls](#controls). The state is `error` while the last run
 of a handler failed. It returns to `running` (or `starting`, before the routine
 is ready) when any handler run succeeds. `error` holds the class and the
 handler name of the failure that causes the `error` state, and is `null` in
