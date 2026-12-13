@@ -69,3 +69,36 @@ helm.sh/chart: {{ printf "%s-%s" .root.Chart.Name .root.Chart.Version | quote }}
 {{- end -}}
 {{- toJson ($ports | uniq) -}}
 {{- end -}}
+
+{{/* The hosts that a routine reaches: its http entries, and api.open-meteo.com for weather. */}}
+{{- define "automation-runner.egressHosts" -}}
+{{- $hosts := include "automation-runner.httpHosts" . | fromJsonArray -}}
+{{- if hasKey (.connections | default dict) "weather" -}}
+{{- $found := false -}}
+{{- range $hosts -}}
+{{- if and (eq .host "api.open-meteo.com") (eq (.port | default 443 | int) 443) -}}
+{{- $found = true -}}
+{{- end -}}
+{{- end -}}
+{{- if not $found -}}
+{{- $hosts = append $hosts (dict "host" "api.open-meteo.com" "port" 443) -}}
+{{- end -}}
+{{- end -}}
+{{- toJson $hosts -}}
+{{- end -}}
+
+{{/* The name of the location Secret, or an empty string when the chart sets no location. */}}
+{{- define "automation-runner.locationSecret" -}}
+{{- $location := .Values.location -}}
+{{- if and $location.secretName (or $location.latitude $location.longitude) -}}
+{{- fail "Set location.secretName, or location.latitude and location.longitude, not both." -}}
+{{- end -}}
+{{- if or (and $location.latitude (not $location.longitude)) (and $location.longitude (not $location.latitude)) -}}
+{{- fail "Set location.latitude and location.longitude together." -}}
+{{- end -}}
+{{- if $location.secretName -}}
+{{- $location.secretName -}}
+{{- else if $location.latitude -}}
+automations-location
+{{- end -}}
+{{- end -}}

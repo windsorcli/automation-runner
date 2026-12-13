@@ -587,6 +587,52 @@ ready.
 The `test` command has no `http` connection, so `http.client` raises
 `RegistrationError` there.
 
+### Get the weather
+
+Add `weather: {}` under `connections` in the routine. The chart then allows
+egress to `api.open-meteo.com` on port 443. List no host under `http` for it.
+The module reads the home location from the files `latitude` and `longitude`
+in `/etc/automation/location`.
+
+```python
+from automation_runner import log, weather
+
+
+async def check() -> None:
+    now = await weather.current()
+    log.info("outside: %s C", now.temperature_c)
+    for day in await weather.forecast(days=3):
+        log.info("%s: %s C to %s C", day.date, day.temperature_min_c, day.temperature_max_c)
+```
+
+| Call | Result |
+| --- | --- |
+| `await weather.current()` | The current conditions. |
+| `await weather.hourly(hours=24)` | A list of hourly forecasts. `hours` is 1 to 48. |
+| `await weather.forecast(days=3)` | A list of daily forecasts. `days` is 1 to 7. |
+
+Each field name has its unit as a suffix, for example `temperature_c`,
+`wind_speed_ms` and `precipitation_mm`. Each result has `fetched_at`, `stale`
+and `attribution`.
+
+The runtime keeps each response for 15 minutes. When Open-Meteo fails, the
+calls return the last response for up to 3 hours, with `stale` set to `True`,
+and log one warning for each failure. After 3 hours, or with no response,
+they raise `weather.Unavailable`. After a failure, the runtime sends no new
+request for 5 minutes. The module shares the limits of the `http` module:
+1 request each second, 4 requests at one time, 1 MiB for a response and 10
+seconds for a request.
+
+`import weather` raises `RegistrationError` when the routine has no `weather`
+connection, or when the location files are missing or not valid. Each
+`await` is a wait, as in [Timers and waits](#timers-and-waits). The runtime
+logs no coordinates and no response.
+
+The weather data comes from [Open-Meteo.com](https://open-meteo.com/) under
+the [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) license. Show
+the text in `weather.ATTRIBUTION` where you show the data. The free API is for
+non-commercial use only. See the [Open-Meteo terms](https://open-meteo.com/en/terms).
+
 ### Test a routine on your machine
 
 `python -m automation_runner test` runs a routine file with no broker and no

@@ -53,3 +53,9 @@ http:
     # cilium limits egress by host name with a CiliumNetworkPolicy. public allows each
     # public address on the ports of the routine, for a cluster with no Cilium.
     policy: cilium
+
+location:
+  # A Secret with the keys latitude and longitude, or the two values for the chart to store.
+  secretName: ""
+  latitude: ""
+  longitude: ""

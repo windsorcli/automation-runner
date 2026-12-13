@@ -104,3 +104,11 @@ def test_reads_the_http_access() -> None:
 def test_refuses_bad_http_access(text: str) -> None:
     with pytest.raises(config.ConfigError):
         config.load(env(AUTOMATION_HTTP=text))
+
+
+def test_reads_the_weather_connection() -> None:
+    plain = config.load(env())
+    assert plain.weather is False
+    assert plain.location_dir == Path("/etc/automation/location")
+    loaded = config.load(env(AUTOMATION_WEATHER="true", AUTOMATION_LOCATION_DIR="/home/loc"))
+    assert (loaded.weather, loaded.location_dir) == (True, Path("/home/loc"))

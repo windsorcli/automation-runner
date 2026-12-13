@@ -1,0 +1,13 @@
+images:
+  python:
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+routines:
+  - name: blinds
+    connections:
+      weather: {}
+location:
+  latitude: "47.61"
+  longitude: "-122.33"
+http:
+  egress:
+    policy: public

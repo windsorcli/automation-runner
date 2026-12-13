@@ -24,6 +24,7 @@
 {{- range $http }}
 {{- $httpEnv = append $httpEnv (pick . "host" "port" "header") }}
 {{- end }}
+{{- $location := include "automation-runner.locationSecret" $ }}
 {{- if and $.Values.homeAssistantUser.create $ha.secretName }}
 {{- fail (printf "Remove connections.home-assistant.secretName from routine %q. With homeAssistantUser.create, core names the Secret." .name) }}
 {{- end }}
@@ -96,6 +97,10 @@ spec:
             - name: AUTOMATION_HTTP
               value: {{ $httpEnv | toJson | quote }}
             {{- end }}
+            {{- if hasKey $connections "weather" }}
+            - name: AUTOMATION_WEATHER
+              value: "true"
+            {{- end }}
             - name: TZ
               value: {{ $.Values.timeZone | quote }}
           readinessProbe:
@@ -135,6 +140,11 @@ spec:
               mountPath: {{ printf "/etc/automation/http/%s" $host.host | quote }}
               readOnly: true
             {{- end }}
+            {{- end }}
+            {{- if $location }}
+            - name: location
+              mountPath: /etc/automation/location
+              readOnly: true
             {{- end }}
             - name: rooms
               mountPath: /etc/automation/rooms
@@ -180,6 +190,14 @@ spec:
             defaultMode: 0440
             optional: true
         {{- end }}
+        {{- end }}
+        {{- if $location }}
+        # Optional, so the pod starts before the Secret exists.
+        - name: location
+          secret:
+            secretName: {{ $location | quote }}
+            defaultMode: 0440
+            optional: true
         {{- end }}
         # A folder, not a subPath, so the pod sees each change of the file.
         - name: rooms

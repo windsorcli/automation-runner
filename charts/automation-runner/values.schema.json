@@ -40,6 +40,19 @@
         }
       }
     },
+    "location": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "secretName": {
+          "type": "string",
+          "maxLength": 253,
+          "pattern": "^([a-z0-9]([a-z0-9.-]*[a-z0-9])?)?$"
+        },
+        "latitude": {"type": ["string", "number"]},
+        "longitude": {"type": ["string", "number"]}
+      }
+    },
     "http": {
       "type": "object",
       "additionalProperties": false,
@@ -125,7 +138,8 @@
               "type": "array",
               "maxItems": 8,
               "items": {"$ref": "#/definitions/httpHost"}
-            }
+            },
+            "weather": {"type": "object", "additionalProperties": false}
           }
         },
         "resources": {

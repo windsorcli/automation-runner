@@ -194,7 +194,7 @@ jobs:
 
       - name: Lint and render
         run: |
-          for values in values core-values; do
+          for values in values core-values weather-values; do
             helm lint --strict charts/automation-runner -f "charts/automation-runner/ci/$values.yaml"
             helm template automation-runner charts/automation-runner --namespace automations \
               -f "charts/automation-runner/ci/$values.yaml" > "rendered-$values.yaml"

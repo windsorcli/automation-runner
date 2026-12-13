@@ -1,0 +1,203 @@
+suite: Weather connection
+templates:
+  - deployment.yaml
+  - networkpolicy.yaml
+  - ciliumnetworkpolicy.yaml
+  - location.yaml
+release:
+  namespace: automations
+values:
+  - ../ci/weather-values.yaml
+tests:
+  - it: sets the weather flag in the pod
+    template: deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUTOMATION_WEATHER
+            value: "true"
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content:
+            name: AUTOMATION_HTTP
+
+  - it: sets no weather flag for a routine with no weather connection
+    template: deployment.yaml
+    set:
+      routines:
+        - name: nightly
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content:
+            name: AUTOMATION_WEATHER
+
+  - it: allows api.open-meteo.com on 443 by host name
+    template: ciliumnetworkpolicy.yaml
+    set:
+      http.egress.policy: cilium
+    capabilities:
+      apiVersions:
+        - cilium.io/v2/CiliumNetworkPolicy
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: spec.egress[1]
+          value:
+            toFQDNs:
+              - matchName: api.open-meteo.com
+            toPorts:
+              - ports:
+                  - port: "443"
+                    protocol: TCP
+      - lengthEqual:
+          path: spec.egress
+          count: 2
+
+  - it: adds the host once when the routine also lists it under http
+    template: ciliumnetworkpolicy.yaml
+    set:
+      http.egress.policy: cilium
+      routines:
+        - name: blinds
+          connections:
+            weather: {}
+            http:
+              - host: api.open-meteo.com
+    capabilities:
+      apiVersions:
+        - cilium.io/v2/CiliumNetworkPolicy
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 2
+
+  - it: sends DNS of the weather routine through the proxy
+    template: networkpolicy.yaml
+    set:
+      http.egress.policy: cilium
+    capabilities:
+      apiVersions:
+        - cilium.io/v2/CiliumNetworkPolicy
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 0
+
+  - it: allows each public address on 443 with the public policy
+    template: networkpolicy.yaml
+    set:
+      http.egress.policy: public
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 2
+      - equal:
+          path: spec.egress[1].ports
+          value:
+            - port: 443
+              protocol: TCP
+
+  - it: fails without the CiliumNetworkPolicy API
+    template: ciliumnetworkpolicy.yaml
+    set:
+      http.egress.policy: cilium
+    capabilities:
+      apiVersions: []
+    asserts:
+      - failedTemplate:
+          errorPattern: http or a weather connection
+
+  - it: rejects a key under weather
+    template: deployment.yaml
+    set:
+      routines:
+        - name: blinds
+          connections:
+            weather:
+              host: example.com
+    asserts:
+      - failedTemplate: {}
+
+  - it: stores the location in a Secret and mounts it
+    template: location.yaml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: automations-location
+      - equal:
+          path: stringData
+          value:
+            latitude: "47.61"
+            longitude: "-122.33"
+
+  - it: mounts the location Secret in each routine pod
+    template: deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: location
+            mountPath: /etc/automation/location
+            readOnly: true
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: location
+            secret:
+              secretName: automations-location
+              defaultMode: 0440
+              optional: true
+
+  - it: mounts a Secret that location.secretName names, and makes none
+    set:
+      location:
+        secretName: home-location
+        latitude: ""
+        longitude: ""
+    asserts:
+      - template: location.yaml
+        hasDocuments:
+          count: 0
+      - template: deployment.yaml
+        contains:
+          path: spec.template.spec.volumes
+          content:
+            name: location
+            secret:
+              secretName: home-location
+              defaultMode: 0440
+              optional: true
+
+  - it: mounts no location without a setting
+    template: deployment.yaml
+    set:
+      location:
+        latitude: ""
+        longitude: ""
+    asserts:
+      - notContains:
+          path: spec.template.spec.volumes
+          any: true
+          content:
+            name: location
+
+  - it: rejects secretName with a latitude
+    template: deployment.yaml
+    set:
+      location.secretName: home-location
+    asserts:
+      - failedTemplate:
+          errorPattern: not both
+
+  - it: rejects a latitude without a longitude
+    template: deployment.yaml
+    set:
+      location.longitude: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: together

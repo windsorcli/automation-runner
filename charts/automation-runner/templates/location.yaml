@@ -1,0 +1,18 @@
+{{- if and .Values.location.latitude .Values.location.longitude (not .Values.location.secretName) }}
+{{- $_ := include "automation-runner.locationSecret" . }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: automations-location
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    app.kubernetes.io/name: automation-runner
+    app.kubernetes.io/instance: {{ .Release.Name | quote }}
+    app.kubernetes.io/managed-by: {{ .Release.Service | quote }}
+    helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | quote }}
+type: Opaque
+stringData:
+  latitude: {{ .Values.location.latitude | toString | quote }}
+  longitude: {{ .Values.location.longitude | toString | quote }}
+{{- end }}
