@@ -20,6 +20,7 @@ from automation_runner import logs, mqtt, topics, triggers, waits
 from automation_runner.config import Config
 from automation_runner.connection import Connection, Delivery
 from automation_runner.ha_connection import HomeAssistantConnection, StateChange
+from automation_runner.http_connection import Session
 from automation_runner.state import Store
 from automation_runner.status import Status
 
@@ -102,6 +103,7 @@ class Worker:
         self.pending: set[triggers.Timer] = set()
         self.connection: Connection | None = None
         self.home_assistant: HomeAssistantConnection | None = None
+        self.http: Session | None = None
         if config.mqtt:
             self.connection = Connection(
                 config, config.mqtt, self.status, self._deliver, lambda _: self._update_ready()
@@ -122,6 +124,9 @@ class Worker:
                 on_state=self.queue.put_nowait,
             )
             triggers.current.home_assistant_session = self.home_assistant
+        if config.http:
+            self.http = Session(config.http, config.http_secret_dir)
+            triggers.current.http_session = self.http
         triggers.current.enqueue = self.queue.put_nowait
 
     def stop(self) -> None:
@@ -402,6 +407,8 @@ class Worker:
             self.connection.close()
         if self.home_assistant:
             self.home_assistant.close()
+        if self.http:
+            await self.http.aclose()
         for task in tasks:
             if task.done() and not task.cancelled():
                 task.result()

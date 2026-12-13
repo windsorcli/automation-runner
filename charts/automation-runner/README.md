@@ -3,7 +3,8 @@
 The chart runs each routine in its own pod. For each routine it makes:
 
 - a Deployment `automation-<routine>` with one replica and the strategy `Recreate`
-- a NetworkPolicy `automation-<routine>` that allows no ingress, and egress only to cluster DNS and the broker
+- a NetworkPolicy `automation-<routine>` that allows no ingress, and egress only to cluster DNS and the connections of the routine
+- a `CiliumNetworkPolicy` `automation-<routine>`, when the routine has an `http` connection and `http.egress.policy` is `cilium`
 - an `MQTTUser` `<routine>`, when the routine has an MQTT connection and `mqttUser.create` is `true`
 - a `HomeAssistantUser` `<routine>`, when the routine has a `home-assistant` connection and `homeAssistantUser.create` is `true`
 
@@ -15,6 +16,7 @@ The chart works with any MQTT broker. It can also get credentials from the MQTT 
 - A namespace for the release. The chart does not make it. The examples use `automations`.
 - A ConfigMap `automations-python` in that namespace, with one file `<routine>.py` for each routine.
 - DNS pods with the label `k8s-app: kube-dns` in `kube-system`.
+- Cilium, for a routine with an `http` connection, unless `http.egress.policy` is `public`.
 
 ## Use your own broker
 
@@ -122,6 +124,39 @@ With `homeAssistantUser.create`, the chart makes a `HomeAssistantUser` for each 
 
 Egress goes to the pods with the label `app.kubernetes.io/name: home-assistant` in the namespace `home-assistant`, on port `8123`. Set `homeAssistant.egress.to` to other NetworkPolicy peers, and `homeAssistant.egress.port` to another port. Without `create`, `homeAssistant.egress.to` is required.
 
+## Connect a routine to an external host
+
+Add an `http` connection to a routine. List each external host that the routine can call:
+
+```yaml
+routines:
+  - name: blinds
+    connections:
+      http:
+        - host: api.example.com
+          port: 8443
+          header:
+            name: Authorization
+            secretName: example-api
+  - name: notify
+    connections:
+      http:
+        - host: "*"
+```
+
+A `host` is a DNS name. It MUST NOT be an IP address, MUST NOT have a wildcard, and MUST NOT end in `.local` or `.cluster.local`. A routine has at most 8 entries, and each `host` occurs one time.
+
+The entry `host: "*"` lets the routine call each public host on port 443. It MUST NOT have a `port` or a `header`. It MAY be in the same list as named hosts.
+
+A `header` names a Secret in the namespace of the release. The chart does not make it: make it before the routine sends its first request. The pod mounts the key `secretKey` at `/etc/automation/http/<host>/header`, and the runtime sends its value as the header `name` to that host only. The pod starts when the Secret does not exist, and a request to that host then fails. The runtime reads the file at each request, so a new value needs no restart.
+
+`http.egress.policy` sets how the chart limits the egress:
+
+- `cilium`, the default, makes a `CiliumNetworkPolicy` for each routine with an `http` connection. It sends DNS through the DNS proxy of Cilium and allows each named host by name on its port. For `"*"`, it allows each public address on port 443. The chart removes the DNS rule from the NetworkPolicy of that routine. The chart fails when the cluster has no `cilium.io/v2` `CiliumNetworkPolicy` API.
+- `public` is for a cluster with no Cilium. The NetworkPolicy of the routine allows each public address on each port of the routine. Only the runtime then limits the named hosts.
+
+The public addresses exclude `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10`, `fc00::/7` and `fe80::/10`. A rule by name has limits: the owner of a host can point its name at any address, and a CDN host can share its address with other hosts.
+
 ## Give routines the rooms file
 
 The pod mounts the ConfigMap `home-rooms` in the namespace of the release at `/etc/automation/rooms`, and the runtime reads `rooms.yaml` from it. The mount is a folder, so the pod sees each change of the ConfigMap with no restart. The ConfigMap is optional: without it, routines find devices by the names that the bridges give.
@@ -169,6 +204,12 @@ The chart does not compare the values. If a routine sets `requests.memory` above
 | `homeAssistantUser.create` | `false` | Make a `HomeAssistantUser` for each routine that uses Home Assistant. |
 | `homeAssistant.egress.to` | `[]` | NetworkPolicy peers of Home Assistant. Required unless `homeAssistantUser.create` is `true`. |
 | `homeAssistant.egress.port` | `8123` | Port that Home Assistant listens on. |
+| `routines[].connections.http[].host` | required | DNS name of an external host, or `"*"` for each public host on port 443. At most 8 entries. |
+| `routines[].connections.http[].port` | `443` | Port of the host. Not allowed with `"*"`. |
+| `routines[].connections.http[].header.name` | required with `header` | Name of the request header. Not allowed with `"*"`. |
+| `routines[].connections.http[].header.secretName` | required with `header` | Secret with the header value. |
+| `routines[].connections.http[].header.secretKey` | `value` | Key of the value in the Secret. |
+| `http.egress.policy` | `cilium` | `cilium` limits egress by host name. `public` allows each public address on the ports of the routine. |
 | `images.python.repository` | `ghcr.io/windsorcli/automation-runner-python` | Image of the runtime. |
 | `images.python.digest` | set by the release | The chart pulls the image by digest only. Set it when you install the chart from source. |
 | `timeZone` | `UTC` | Time zone of cron triggers, as an IANA name. |

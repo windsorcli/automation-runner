@@ -261,6 +261,30 @@ class Steps:
             if waiter.handle is not None:
                 waiter.handle.cancel()
 
+    async def aside[T](self, step: _Step, call: Coroutine[Any, Any, T]) -> T:
+        """Pause the step while `call` runs in its own task, and return its result."""
+        if self.closed:
+            call.close()
+            raise asyncio.CancelledError
+        if len(self.waiters) + len(self.ready) >= MAX_WAITERS:
+            call.close()
+            raise RuntimeError(f"at most {MAX_WAITERS} handlers can wait at one time")
+        task = asyncio.create_task(call)
+        waiter = _Waiter(step, None, asyncio.get_running_loop().create_future())
+        self.waiters.append(waiter)
+        task.add_done_callback(lambda _: self._end(waiter, True))
+        step.pause()
+        try:
+            await waiter.resume
+        finally:
+            if waiter in self.waiters:
+                self.waiters.remove(waiter)
+            task.cancel()
+            # Marks an error of a call that ended after the wait as retrieved.
+            if task.done() and not task.cancelled():
+                task.exception()
+        return task.result()
+
     async def close(self, seconds: float) -> None:
         """Cancel each waiting handler, one at a time, within `seconds` in all."""
         self.closed = True
@@ -282,6 +306,14 @@ def _step() -> _Step:
     if step is None:
         raise RuntimeError("a wait is only valid in a handler")
     return step
+
+
+async def as_wait[T](call: Coroutine[Any, Any, T]) -> T:
+    """Await `call` as a wait in a handler, so other handlers run; else await it at once."""
+    step = _current.get()
+    if step is None:
+        return await call
+    return await step.steps.aside(step, call)
 
 
 async def wait_for(condition: Condition, *, timeout: Delay) -> bool:

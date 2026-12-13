@@ -75,6 +75,7 @@ class Registry:
         self.resolver = Resolver(subscribe, rooms_file)
         self.device_refs: list[Any] = []
         self.home_assistant_session: Any = None
+        self.http_session: Any = None
         self.declared = subscribe
         self.declared_entities = entities
         self.state_subscriptions: list[StateSubscription] = []

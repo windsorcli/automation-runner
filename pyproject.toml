@@ -6,6 +6,7 @@ requires-python = ">=3.13,<3.14"
 license = "MPL-2.0"
 dependencies = [
     "aiomqtt",
+    "httpx>=0.29.0",
     "paho-mqtt",
     "pyyaml>=6.0.4",
     "websockets>=17.4",
