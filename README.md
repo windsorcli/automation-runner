@@ -95,6 +95,7 @@ and gets its own copy.
 | `@home_assistant.on_state(entity_id)` | A `StateChange` with `entity_id`, `old`, `new` and `replayed`. See [React to state changes](#react-to-state-changes). |
 | `@every(seconds=...)` | `scheduled_at`. The minimum interval is 1 second. |
 | `@cron(expression)` | `scheduled_at`. |
+| `@timer` | `scheduled_at`. The handler runs one time for each `start`. See [Timers and waits](#timers-and-waits). |
 
 Each handler is an `async` function. The filter of `mqtt.on` must be
 inside a filter that the routine declares in `subscribe`.
@@ -104,14 +105,98 @@ numbers, `*`, `,`, `-` and `/`. A time that does not exist on a
 daylight-saving day does not run. A repeated time runs one time, unless
 the hour field is `*`.
 
-Handlers run one at a time, in the order of arrival. Return quickly, and
-start a task for long work. The entry file can also define `async def
+Handlers run one at a time, in the order of arrival. A handler that must
+wait uses `sleep` or `wait_for`, so other handlers run while it waits. See
+[Timers and waits](#timers-and-waits). An `asyncio` task that a handler
+starts runs at the same time as other handlers, and the runtime does not
+catch its errors. The entry file can also define `async def
 setup()` and `async def teardown()`. If `setup` raises, the runtime calls it
 again, after 1 second at first and then at most every 60 seconds.
 
 A handler does not get the stored message that the broker sends for a
 retained topic on subscribe. Use `@mqtt.on(filter, retained=True)` to get
 it. Then `event.retained` is true for that message.
+
+### Timers and waits
+
+A timer calls its handler one time, after a delay. Declare each timer at
+import with `@timer`. A routine has at most 64 timers. A declaration after
+import raises `RuntimeError`.
+
+```python
+from automation_runner import mqtt, timer
+
+
+@timer
+async def lights_off(event) -> None:
+    await mqtt.publish("zigbee2mqtt/hall_light/set", {"state": "OFF"})
+
+
+@mqtt.on("zigbee2mqtt/hall_motion")
+async def moved(event: mqtt.Message) -> None:
+    if event.payload.get("occupancy") is True:
+        await mqtt.publish("zigbee2mqtt/hall_light/set", {"state": "ON"})
+        lights_off.start(600)
+```
+
+| Call | Effect |
+|---|---|
+| `t.start(delay)` | Starts the timer. When the timer is active, `start` starts it again with the new delay. |
+| `t.cancel()` | Stops the timer. It does nothing when the timer does not run. |
+| `t.active` | `True` from `start` until the handler starts or `cancel`. |
+| `t.remaining` | A `timedelta` until the timer ends, or `None`. |
+
+`delay` is a number of seconds or a `timedelta`. It is more than 0 and at
+most 7 days. Call `start` and `cancel` from a handler or from `setup`. The
+handler of a timer never runs after `cancel`, also when the timer ended
+before the `cancel`.
+
+A handler can wait, and other handlers run while it waits:
+
+| Call | Effect |
+|---|---|
+| `await wait_for(condition, timeout=...)` | Returns `True` when `condition()` is true. Returns `False` after `timeout`. |
+| `await sleep(delay)` | Waits for `delay`. |
+
+```python
+from automation_runner import log, mqtt, wait_for
+
+state: dict[str, str] = {}
+
+
+@mqtt.on("zigbee2mqtt/garage_contact")
+async def contact(event: mqtt.Message) -> None:
+    state["door"] = "open" if event.payload.get("contact") is False else "closed"
+
+
+@mqtt.on("buttons/garage")
+async def open_door(event: mqtt.Message) -> None:
+    await mqtt.publish("garage/door/set", "OPEN")
+    if not await wait_for(lambda: state.get("door") == "open", timeout=30):
+        log.warning("the garage door did not open")
+```
+
+`condition` is a function with no arguments that returns a `bool`. It
+MUST be fast and MUST NOT do I/O. An `async` function raises `TypeError`.
+`wait_for` calls `condition` at once. Then the runtime calls it again after
+each next message or timer, also one that no handler gets. When `condition`
+raises, `wait_for` raises the same exception.
+
+`timeout` and `delay` are a number of seconds or a `timedelta`. They are
+more than 0 and at most 24 hours. At most 64 handlers can wait at one
+time. One more wait raises `RuntimeError`. A wait in `setup` or `teardown`
+raises `RuntimeError`.
+
+The runtime runs the code of one handler at a time. A wait lets the
+code of other handlers run. Other `await` calls, such as `mqtt.publish`, do
+not. Thus a value can change during a wait, but not between two other
+lines. Read your values again after a wait. When a wait ends, its handler
+continues before the next message.
+
+The runtime does not keep timers or waits. When the routine restarts, each
+timer stops and each wait ends with `asyncio.CancelledError`, so `finally`
+blocks run. To act after a restart, keep a deadline in `state` and start
+the timer again in `setup`.
 
 ### Publish
 
@@ -425,8 +510,11 @@ PYTHONPATH=src uv run python -m automation_runner test hall-lights.py \
 {"topic": "zigbee2mqtt/hall_light/set", "payload": {"brightness_step": -40}, "retain": false}
 ```
 
-`--fire <function>` fires the `every` or `cron` handler with that function
-name, for example `--fire lights_off`. Messages go first, then fires.
+`--fire <function>` fires the `every`, `cron`, or `timer` handler with that
+function name, for example `--fire lights_off`. Messages go first, then fires.
+A timer that a handler starts does not run by itself. The run checks each
+`wait_for` condition after each event. Before `teardown`, it cancels each
+wait that did not end.
 `--subscribe` and `--publish` repeat, and apply the filters of the
 deployment: a publish outside `--publish` and the routine's own topics
 prints with `"refused": true`. Without them, the run accepts any valid topic.

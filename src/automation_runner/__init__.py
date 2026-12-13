@@ -3,15 +3,21 @@
 from automation_runner import devices, home_assistant, mqtt, state
 from automation_runner.logs import log
 from automation_runner.triggers import RegistrationError, TimeEvent, cron, every
+from automation_runner.waits import RoutineDisabled, TimerEvent, sleep, timer, wait_for
 
 __all__ = [
     "RegistrationError",
+    "RoutineDisabled",
     "TimeEvent",
+    "TimerEvent",
     "cron",
     "devices",
     "every",
     "home_assistant",
     "log",
     "mqtt",
+    "sleep",
     "state",
+    "timer",
+    "wait_for",
 ]
