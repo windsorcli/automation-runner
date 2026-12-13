@@ -101,6 +101,9 @@ async def _run(config: Config, events: Sequence[Message | Fire], result: Result)
                 await _call(timer.handler, result, tick)
             continue
         raw = event.payload if isinstance(event.payload, bytes) else event.payload.encode()
+        bridge = triggers.current.resolver.bridge_of(event.topic)
+        if bridge is not None:
+            triggers.current.resolver.update(bridge, raw)
         message = mqtt.Message(event.topic, parse_payload(raw), raw, event.retained)
         for subscription in list(triggers.current.subscriptions):
             if topics.matches(subscription.topic_filter, event.topic) and (
@@ -120,6 +123,7 @@ def run_routine(
     publish: Sequence[str] | None = None,
     namespace: str = "automations",
     zone: str = "UTC",
+    rooms: Path | None = None,
 ) -> Result:
     """Run `setup`, deliver each event in order, then run `teardown`.
 
@@ -127,6 +131,8 @@ def run_routine(
     deployment. When `publish` is set, a publish outside it and outside the
     routine's own topics is recorded with `accepted` false and returns False.
     A handler error is collected in `Result.errors` and the run continues.
+    A message on `<bridge>/bridge/devices` also updates the device list, and
+    `rooms` is the rooms file for `devices` calls.
     """
     routine = routine.resolve()
     try:
@@ -145,7 +151,7 @@ def run_routine(
     )
     result = Result()
     previous = triggers.current
-    triggers.current = triggers.Registry(config.mqtt.subscribe if config.mqtt else None)
+    triggers.current = triggers.Registry(config.mqtt.subscribe if config.mqtt else None, rooms)
     recorder = Recorder(config.identity, None if publish is None else tuple(publish), result)
     triggers.current.publisher = recorder.publish
     try:
@@ -171,6 +177,7 @@ def main(argv: Sequence[str]) -> int:
         help="deliver an MQTT message; repeat for more",
     )
     parser.add_argument("--fire", action="append", default=[], metavar="HANDLER")
+    parser.add_argument("--rooms", type=Path, metavar="FILE", help="the rooms file")
     parser.add_argument("--subscribe", action="append", metavar="FILTER")
     parser.add_argument("--publish", action="append", metavar="FILTER")
     args = parser.parse_args(argv)
@@ -185,6 +192,7 @@ def main(argv: Sequence[str]) -> int:
             subscribe=args.subscribe or ("#",),
             publish=args.publish,
             zone=os.environ.get("TZ") or "UTC",
+            rooms=args.rooms,
         )
     except (
         ConfigError,

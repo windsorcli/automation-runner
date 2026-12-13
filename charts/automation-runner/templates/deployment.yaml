@@ -120,6 +120,9 @@ spec:
               mountPath: /etc/automation/home-assistant
               readOnly: true
             {{- end }}
+            - name: rooms
+              mountPath: /etc/automation/rooms
+              readOnly: true
             - name: tmp
               mountPath: /tmp
       volumes:
@@ -149,6 +152,11 @@ spec:
             defaultMode: 0440
             optional: true
         {{- end }}
+        # A folder, not a subPath, so the pod sees each change of the file.
+        - name: rooms
+          configMap:
+            name: home-rooms
+            optional: true
         - name: tmp
           emptyDir:
             medium: Memory

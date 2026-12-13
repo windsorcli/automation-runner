@@ -136,6 +136,91 @@ then logs the error with its stack trace and sets the status to `error`.
 A handler can instead catch `mqtt.PublishError` to try again later or to
 send a different message.
 
+### Address devices by name
+
+The `devices` module finds tuya2mqtt and lutron2mqtt devices by name, so a
+routine does not hard-code a device ID:
+
+```python
+from automation_runner import devices
+
+pico = devices.ref("Loft Pico")
+lamp = devices.ref("tuya2mqtt/Desk Lamp")
+
+
+@devices.on(pico, "button_1", "action")
+async def pressed(event):
+    await lamp.publish("switch_1", True)
+```
+
+Each bridge sends a retained list of its devices on
+`<bridge>/bridge/devices`. The runtime reads the list only when a
+`subscribe` filter covers that topic, for example `lutron2mqtt/#`. For
+each bridge that no filter covers, it logs one warning.
+
+A name matches, without case, one of these:
+
+- the `name_by_user` that the rooms file gives the device
+- the device key `<bridge>/<name>`, for example `lutron2mqtt/Loft Pico`
+- the name that the bridge gives the device
+
+`devices.ref(name, area=None)` returns a ref. The ref resolves at each
+use, so a device that you pair later needs no restart. An `area` matches
+an area ID or an area name, and selects one device from two with the
+same name. When the name matches no device or more than one,
+`ref.resolve()` raises `devices.DeviceError`, and the message names the
+devices.
+
+| Call | Result |
+|---|---|
+| `ref.resolve()` | The `Device`, with `bridge`, `id`, `name`, `key`, `name_by_user`, `area_id`, `floor_id` and `labels`. |
+| `ref.topic(key, suffix="set")` | `<bridge>/<id>/<key>/<suffix>` |
+| `await ref.publish(key, payload)` | Sends `payload` to `ref.topic(key)` with `mqtt.publish`. |
+| `devices.find(area=, floor=, label=, bridge=)` | Each device that matches all of the filters that you give. |
+| `@devices.on(ref, key, suffix="state")` | Calls the handler for messages on the topic of the device. |
+
+`devices.on` subscribes to `<bridge>/+/<key>/<suffix>`, and that filter
+must be inside a `subscribe` filter. A ref with a device key uses only
+the bridge of the key. When a message arrives and the ref does not
+resolve, the runtime logs an error and skips the message. At start, the
+runtime waits up to 30 seconds for the device lists, then logs an error
+for each `devices.on` ref that does not resolve.
+
+#### The rooms file
+
+The runtime reads floors, areas, labels and device names from
+`/etc/automation/rooms/rooms.yaml`. The chart mounts it from the
+ConfigMap `home-rooms`. The runtime reads the file again when it
+changes. When the file is not valid, the runtime logs an error and
+keeps the last valid file.
+
+```yaml
+floors:
+  - floor_id: upstairs
+    name: Upstairs
+areas:
+  - area_id: loft
+    name: Loft
+    floor_id: upstairs
+labels:
+  - label_id: night_light
+    name: Night light
+devices:
+  - device: lutron2mqtt/Loft Pico
+    name_by_user: Upstairs Pico
+    area_id: loft
+    labels: [night_light]
+  - device: lutron2mqtt/Hall Dimmer
+    area_id: null
+```
+
+Each ID has only `a-z`, `0-9` and `_`. Each device key and each
+`name_by_user` occurs one time. `area_id: null` removes the area that
+the bridge gives the device. A device with no entry gets the area from
+its bridge: the area with the same name, or else the bridge area name as
+an ID, for example `main_hall` for `Main Hall`. The runtime skips entries
+with `identifier` in place of `device`.
+
 ### Control Home Assistant
 
 A routine that has a `home-assistant` connection reads entity states and calls services:
@@ -191,7 +276,11 @@ name, for example `--fire lights_off`. Messages go first, then fires.
 deployment: a publish outside `--publish` and the routine's own topics
 prints with `"refused": true`. Without them, the run accepts any valid topic.
 
+`--rooms <file>` gives the rooms file for `devices` calls. A `--message`
+on `<bridge>/bridge/devices` sets the device list of that bridge.
+
 In a pytest test, call `automation_runner.testing.run_routine(path, events)`.
+Its `rooms` argument is the rooms file.
 It returns `Result.published` and `Result.errors`.
 
 ## What the runtime does

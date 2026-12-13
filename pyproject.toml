@@ -7,6 +7,7 @@ license = "MPL-2.0"
 dependencies = [
     "aiomqtt",
     "paho-mqtt",
+    "pyyaml>=6.0.4",
     "websockets>=17.4",
 ]
 
@@ -16,6 +17,7 @@ dev = [
     "pip-audit",
     "pytest",
     "ruff",
+    "types-pyyaml>=6.0.12.20261206",
 ]
 
 [tool.pytest.ini_options]

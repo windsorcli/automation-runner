@@ -22,6 +22,7 @@ from automation_runner.ha_connection import HomeAssistantConnection
 from automation_runner.status import Status
 
 HEARTBEAT_SECONDS = 1.0
+DEVICE_LIST_WAIT_SECONDS = 30.0
 HANDLER_STOP_SECONDS = 10.0
 TEARDOWN_SECONDS = 8.0
 _MAX_WAITING = 1000
@@ -91,7 +92,9 @@ class Worker:
             self.connection = Connection(
                 config, config.mqtt, self.status, self._deliver, lambda _: self._update_ready()
             )
-        triggers.current = triggers.Registry(config.mqtt.subscribe if config.mqtt else None)
+        triggers.current = triggers.Registry(
+            config.mqtt.subscribe if config.mqtt else None, config.rooms_file
+        )
         if self.connection:
             triggers.current.publisher = self.connection.publish
         if config.home_assistant:
@@ -116,6 +119,10 @@ class Worker:
             self.marker.unlink(missing_ok=True)
 
     def _deliver(self, delivery: Delivery) -> None:
+        resolver = triggers.current.resolver
+        bridge = resolver.bridge_of(delivery.topic)
+        if bridge is not None:
+            resolver.update(bridge, delivery.payload)
         if delivery.qos == 0 and self.queue.qsize() >= _MAX_WAITING:
             logger.warning("handlers are too slow: dropped a QoS 0 message")
             return
@@ -197,6 +204,22 @@ class Worker:
             self.heartbeat.touch()
             await asyncio.sleep(HEARTBEAT_SECONDS)
 
+    async def _check_refs(self) -> None:
+        refs = triggers.current.device_refs
+        if not refs:
+            return
+        resolver = triggers.current.resolver
+        resolver.warn_unreadable()
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(DEVICE_LIST_WAIT_SECONDS):
+                while not resolver.complete:
+                    await asyncio.sleep(0.1)
+        for ref in refs:
+            try:
+                ref.resolve()
+            except LookupError as error:
+                logger.error("%r does not resolve: %s", ref, error)
+
     async def _set_up(self, setup: Callable[[], Awaitable[object]]) -> None:
         delay = 1.0
         while True:
@@ -230,6 +253,7 @@ class Worker:
         self.started = True
         self._update_ready()
         timers = [asyncio.create_task(self._timer(timer)) for timer in triggers.current.timers]
+        timers.append(asyncio.create_task(self._check_refs()))
         try:
             while not self.stopping.is_set():
                 item = await self.queue.get()

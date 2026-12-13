@@ -122,6 +122,10 @@ With `homeAssistantUser.create`, the chart makes a `HomeAssistantUser` for each 
 
 Egress goes to the pods with the label `app.kubernetes.io/name: home-assistant` in the namespace `home-assistant`, on port `8123`. Set `homeAssistant.egress.to` to other NetworkPolicy peers, and `homeAssistant.egress.port` to another port. Without `create`, `homeAssistant.egress.to` is required.
 
+## Give routines the rooms file
+
+The pod mounts the ConfigMap `home-rooms` in the namespace of the release at `/etc/automation/rooms`, and the runtime reads `rooms.yaml` from it. The mount is a folder, so the pod sees each change of the ConfigMap with no restart. The ConfigMap is optional: without it, routines find devices by the names that the bridges give.
+
 ## Set resources for a routine
 
 A routine item can set `resources`. The chart starts from the value of `resources` and replaces each field that the routine sets, so the other routines keep the default. A routine that sets only `limits.memory` keeps the default CPU and memory requests:
