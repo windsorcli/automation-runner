@@ -240,7 +240,7 @@ class Worker:
         for ref in refs:
             try:
                 ref.resolve()
-            except LookupError as error:
+            except (LookupError, ValueError) as error:
                 logger.error("%r does not resolve: %s", ref, error)
 
     async def _load_state(self) -> None:
