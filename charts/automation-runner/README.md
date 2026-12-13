@@ -181,7 +181,7 @@ The pod mounts the home location at `/etc/automation/location`, with the files
 together to make the Secret `automations-location`, or set `location.secretName`
 to a Secret that you made with the keys `latitude` and `longitude`. The chart
 fails when you set both ways, or only one of the two numbers. The mount is
-optional: a routine with no location fails at `import weather`.
+optional: a routine with no location fails at `import weather`, and at `sun.on`.
 
 The weather data is from [Open-Meteo.com](https://open-meteo.com/) under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The free API is for

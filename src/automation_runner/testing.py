@@ -113,13 +113,17 @@ async def _run(config: Config, events: Sequence[Message | Fire], result: Result)
         await _call(teardown, result)
 
 
+def _time_event(timer: triggers.Timer, now: datetime) -> triggers.TimeEvent:
+    return triggers.SunEvent(now, timer.sun.event) if timer.sun else triggers.TimeEvent(now)
+
+
 async def _deliver(
     config: Config, event: Message | Fire, steps: waits.Steps, result: Result
 ) -> None:
     if isinstance(event, Fire):
         now = datetime.now(config.zone)
         handlers: list[tuple[Any, object]] = [
-            (t.handler, triggers.TimeEvent(now))
+            (t.handler, _time_event(t, now))
             for t in triggers.current.timers
             if t.handler.__name__ == event.handler
         ]
@@ -154,6 +158,7 @@ def run_routine(
     namespace: str = "automations",
     zone: str = "UTC",
     rooms: Path | None = None,
+    location: Path | None = None,
 ) -> Result:
     """Run `setup`, deliver each event in order, then run `teardown`.
 
@@ -162,7 +167,8 @@ def run_routine(
     routine's own topics is recorded with `accepted` false and returns False.
     A handler error is collected in `Result.errors` and the run continues.
     A message on `<bridge>/bridge/devices` also updates the device list, and
-    `rooms` is the rooms file for `devices` calls. A `wait_for` condition is
+    `rooms` is the rooms file for `devices` calls, and `location` is the folder with
+    the files `latitude` and `longitude` for `sun` calls. A `wait_for` condition is
     checked after each event. A started timer does not run; a `Fire` event
     calls its handler. Each wait that did not end is cancelled before `teardown`.
     """
@@ -186,6 +192,9 @@ def run_routine(
     triggers.current = triggers.Registry(config.mqtt.subscribe if config.mqtt else None, rooms)
     recorder = Recorder(config.identity, None if publish is None else tuple(publish), result)
     triggers.current.publisher = recorder.publish
+    triggers.current.zone = tz
+    if location is not None:
+        triggers.current.location_dir = location
     triggers.current.state = Store(config.identity, recorder.publish_state)
     try:
         asyncio.run(_run(config, events, result))
@@ -211,6 +220,12 @@ def main(argv: Sequence[str]) -> int:
     )
     parser.add_argument("--fire", action="append", default=[], metavar="HANDLER")
     parser.add_argument("--rooms", type=Path, metavar="FILE", help="the rooms file")
+    parser.add_argument(
+        "--location",
+        type=Path,
+        metavar="DIR",
+        help="the folder with the files latitude and longitude",
+    )
     parser.add_argument("--subscribe", action="append", metavar="FILTER")
     parser.add_argument("--publish", action="append", metavar="FILTER")
     args = parser.parse_args(argv)
@@ -226,6 +241,7 @@ def main(argv: Sequence[str]) -> int:
             publish=args.publish,
             zone=os.environ.get("TZ") or "UTC",
             rooms=args.rooms,
+            location=args.location,
         )
     except (
         ConfigError,
