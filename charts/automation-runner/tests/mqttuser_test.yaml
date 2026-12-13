@@ -33,10 +33,11 @@ tests:
             auth: password
             consumer: false
             topicRoots: [automations-pico-dimmer]
-            subscribe: ["lutron2mqtt/+/+/action", "automations-pico-dimmer/state/#"]
+            subscribe: ["lutron2mqtt/+/+/action", "automations-pico-dimmer/state/#", "automations-pico-dimmer/control/+/set"]
             publish: ["zigbee2mqtt/hall_light/set", "automations-pico-dimmer/#"]
             exports:
-              subscribe: [automations-pico-dimmer/status]
+              subscribe: [automations-pico-dimmer/status, "automations-pico-dimmer/control/#"]
+              publish: ["automations-pico-dimmer/control/+/set"]
 
   - it: gives a connection with no filters only the routine root and its state
     set:
@@ -49,10 +50,25 @@ tests:
           path: metadata.annotations
       - equal:
           path: spec.subscribe
-          value: [automations-status-only/state/#]
+          value: [automations-status-only/state/#, automations-status-only/control/+/set]
       - equal:
           path: spec.publish
           value: [automations-status-only/#]
+
+  - it: adds the discovery topics when discovery is enabled
+    set:
+      discovery.enabled: true
+      routines:
+        - name: lights
+          connections:
+            mqtt: {}
+    asserts:
+      - equal:
+          path: spec.subscribe
+          value: [automations-lights/state/#, automations-lights/control/+/set, homeassistant/status]
+      - equal:
+          path: spec.publish
+          value: [automations-lights/#, homeassistant/device/automations-lights/config]
 
   - it: renders no claim for a routine with no mqtt connection
     set:
