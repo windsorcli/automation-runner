@@ -146,8 +146,10 @@ A routine keeps small values across a reload and a pod restart with the
 ```python
 from automation_runner import state
 
+
 async def remember(event):
     await state.set("before_movie", {"sofa_lamp": {"state": "ON"}})
+
 
 async def restore(event):
     saved = state.get("before_movie")
