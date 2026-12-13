@@ -92,6 +92,7 @@ and gets its own copy.
 | Trigger | The handler gets |
 |---|---|
 | `@mqtt.on(filter)` | `topic`, `payload`, `raw` and `retained`. `payload` is parsed JSON, or a string if the message is not JSON. |
+| `@home_assistant.on_state(entity_id)` | A `StateChange` with `entity_id`, `old`, `new` and `replayed`. See [React to state changes](#react-to-state-changes). |
 | `@every(seconds=...)` | `scheduled_at`. The minimum interval is 1 second. |
 | `@cron(expression)` | `scheduled_at`. |
 
@@ -252,7 +253,38 @@ The runtime logs a warning when the `url` in the Secret is `http://` and the hos
 
 The routine is ready when the runtime has authenticated and received the first state message. The runtime reconnects with the same back-off as MQTT. It writes no token, state attribute or service response to the log at the default level.
 
-The `test` command has no Home Assistant, so `state` and `call` raise `RuntimeError` there.
+The `test` command has no Home Assistant, so `state` and `call` raise `RuntimeError` there, and `on_state` raises `RegistrationError`.
+
+#### React to state changes
+
+`@home_assistant.on_state(entity_id)` calls the handler for each state change of an entity. It takes one entity ID or a list of them. An entity that is not in `entities` is an error when the entry file loads.
+
+```python
+from automation_runner import home_assistant
+
+
+@home_assistant.on_state("binary_sensor.front_door")
+async def door(event: home_assistant.StateChange) -> None:
+    if event.new and event.new.state == "on":
+        await home_assistant.call("light.turn_on", "light.hall")
+```
+
+`StateChange` has these fields:
+
+| Field | Value |
+|---|---|
+| `entity_id` | The entity ID. |
+| `old` | The `State` before the change, or `None` when the entity is new. |
+| `new` | The `State` after the change, or `None` when the entity is removed. |
+| `replayed` | `True` when the change comes from a reconnect. |
+
+A `State` has `state`, `attributes`, `last_changed` and `last_updated`. A change of an attribute only also calls the handler, with the same `state` in `old` and `new`.
+
+When the connection to Home Assistant stops, for example when Home Assistant restarts, the runtime does not get the changes of the gap. After it connects again, it calls the handlers one time with `replayed=True` for each entity whose `state` or `last_changed` differs from memory. `old` is the state in memory and `new` is the current state. A routine gets the last state of the gap, not each change in it. The first connect of a worker does not replay.
+
+A routine gets state changes only. Home Assistant gives a user that is not an admin no custom events, so a routine cannot get `zha_event`, `tag_scanned` or the button event of an integration. Many integrations also add an `event` entity for the buttons of a device. One `event` entity covers many buttons, and its `attributes["event_type"]` says which button. Use `on_state` on that entity.
+
+While Home Assistant starts, an entity can go to `unavailable` or `unknown` and then back. The handler gets these changes. A handler SHOULD ignore these two states.
 
 ### Test a routine on your machine
 
