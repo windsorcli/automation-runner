@@ -225,10 +225,14 @@ async def test_a_client_follows_at_most_3_redirects(tmp_path: Path) -> None:
 @arun
 async def test_the_open_client_follows_redirects_to_allowed_hosts_only(tmp_path: Path) -> None:
     _, seen = connect(tmp_path, redirects("https://cdn.example.net/x"))
-    await http.get("https://hooks.example.org/a", headers={"Authorization": "mine", "X-A": "1"})
+    await http.get(
+        "https://hooks.example.org/a",
+        headers={"Authorization": "mine", "X-Api-Key": "key", "Accept": "text/plain"},
+    )
     assert str(seen[1].url) == "https://cdn.example.net/x"
     assert "authorization" not in seen[1].headers
-    assert seen[1].headers["x-a"] == "1"
+    assert "x-api-key" not in seen[1].headers
+    assert seen[1].headers["accept"] == "text/plain"
     connect(tmp_path, redirects("https://192.168.1.1/"))
     with pytest.raises(http.StatusError):
         await http.get("https://hooks.example.org/a")
@@ -329,17 +333,18 @@ async def test_at_most_4_requests_are_in_flight(tmp_path: Path) -> None:
 
 
 @arun
-async def test_each_request_is_logged_with_no_query_header_or_body(
+async def test_each_request_is_logged_with_no_path_query_header_or_body(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     connect(tmp_path, lambda request: httpx.Response(201, text="reply-body"))
     with caplog.at_level(logging.DEBUG):
         await http.client("api.example.com").post(
-            "/v1/items?key=query-value", params={"p": "param-value"}, content="request-body"
+            "/v1/path-value?key=query-value", params={"p": "param-value"}, content="request-body"
         )
     text = "\n".join(record.getMessage() for record in caplog.records)
-    assert "http POST api.example.com/v1/items 201 in" in text
-    for secret in ("query-value", "param-value", "request-body", "reply-body", "s3cret"):
+    assert "http POST api.example.com 201 in" in text
+    hidden = ("path-value", "query-value", "param-value", "request-body", "reply-body", "s3cret")
+    for secret in hidden:
         assert secret not in text
 
 

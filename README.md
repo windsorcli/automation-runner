@@ -579,8 +579,9 @@ is disabled, the request stops and raises `RoutineDisabled`. In `setup` and
 `teardown`, a request does not let other handlers run.
 
 The runtime logs each request at the `INFO` level with the method, the host,
-the path, the status and the time. It does not log the query string, a
-header or a body. An `http` connection does not change whether the routine is
+the status and the time. It does not log the path, the query string, a
+header or a body. A redirect to another host keeps only the `Accept`,
+`Accept-Language`, `Content-Type` and `User-Agent` headers of the request. An `http` connection does not change whether the routine is
 ready.
 
 The `test` command has no `http` connection, so `http.client` raises

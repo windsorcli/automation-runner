@@ -28,7 +28,8 @@ BURST = 10
 _MAX_CONNECT = 5.0
 _MAX_HEADER_FILE = 8192
 _REDIRECTS = (301, 302, 303, 307, 308)
-_CREDENTIALS = ("authorization", "cookie", "proxy-authorization")
+# Caller headers that a redirect to another host keeps; it drops all others.
+_PORTABLE = ("accept", "accept-language", "content-type", "user-agent")
 
 logger = logging.getLogger("runtime")
 # These libraries log each URL with its query string at INFO and DEBUG.
@@ -223,7 +224,7 @@ class Session:
             extra[secret[0]] = secret[1]
         if params:
             url = url.copy_merge_params(dict(params))
-        label = f"{method} {url.host}{url.path}"
+        label = f"{method} {url.host}"
         self._take()
         self.in_flight += 1
         started = time.monotonic()
@@ -285,9 +286,7 @@ class Session:
                     if response.status_code in (301, 302, 303) and method != "HEAD":
                         method, body = "GET", None
                     if target.host != url.host:
-                        headers = {
-                            k: v for k, v in headers.items() if k.lower() not in _CREDENTIALS
-                        }
+                        headers = {k: v for k, v in headers.items() if k.lower() in _PORTABLE}
                     url = target
                 status = response.status_code
                 raise StatusError(f"{label} redirects more than {MAX_REDIRECTS} times", status)
