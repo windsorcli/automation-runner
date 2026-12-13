@@ -263,6 +263,53 @@ resolve, the runtime logs an error and skips the message. At start, the
 runtime waits up to 30 seconds for the device lists, then logs an error
 for each `devices.on` ref that does not resolve.
 
+#### Device groups
+
+A group is every device of an area, a floor, or a label. The group
+resolves at each use, so a device that you add to the rooms file needs
+no restart. Making a group reads no network, and it works when Home
+Assistant is not running.
+
+```python
+from automation_runner import cron, devices
+
+kitchen = devices.select(area="Kitchen", label="light")
+
+
+@cron("0 18 * * *")
+async def evening(event):
+    await kitchen.publish("brightness", 60)
+```
+
+| Call | Result |
+|---|---|
+| `devices.in_area(name)` | The devices in the area. |
+| `devices.on_floor(name)` | The devices in the areas of the floor. |
+| `devices.with_label(name)` | The devices with the label. A label of an area does not count, because an area has no labels. |
+| `devices.select(area=, floor=, label=, bridge=)` | The devices that match each argument that you give. Give at least one. |
+| `group.devices()` | The members as `list[Device]`, in the order of the resolver. |
+| `await group.publish(key, payload)` | Sends `payload` to the `set` topic of `key` of each member, with `mqtt.publish`. |
+| `group.member(topic)` | The member that the topic addresses, or `None`. |
+| `@devices.on(group, key, suffix="state")` | Calls the handler for messages of each member. |
+
+A name must be an ID or a name in the rooms file. Otherwise the call
+raises `RegistrationError` at import, and `ValueError` after import, so
+a spelling error does not give an empty group. An empty group is not an
+error: `publish` sends nothing and logs a warning.
+
+`group.publish` sends one message for each member, so the publish rules
+and the rate limit apply to each message. A group with more than 50
+members raises `ValueError` before it sends. Split a larger group, for
+example by area. The call returns the list of members whose message a
+publish rule refused or dropped. When the runtime cannot deliver a
+message to the broker, it sends the messages to the other members and
+then raises `PublishError`.
+
+`devices.on` with a group subscribes as it does for a ref. It calls the
+handler only when the device of the topic is a member, and drops the
+messages of the other devices. The handler gets the `mqtt.Message`;
+`group.member(event.topic)` returns the device.
+
 #### The rooms file
 
 The runtime reads floors, areas, labels and device names from

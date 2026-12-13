@@ -309,6 +309,26 @@ class Resolver:
         waiting = f"; no device list yet from {', '.join(missing)}" if missing else ""
         raise DeviceError(f"{name!r}{where} matches no device. Known: {_listed(known)}{waiting}")
 
+    def unknown_names(
+        self, area: str | None = None, floor: str | None = None, label: str | None = None
+    ) -> list[str]:
+        """Return a description of each area, floor, or label that the rooms file lacks."""
+        self._load_rooms()
+        missing = []
+        if area is not None and not any(
+            _same(key, area) or _same(name, area) for key, (name, _) in self.rooms.areas.items()
+        ):
+            missing.append(f"area {area!r}")
+        if floor is not None and not any(
+            _same(key, floor) or _same(name, floor) for key, name in self.rooms.floors.items()
+        ):
+            missing.append(f"floor {floor!r}")
+        if label is not None and not any(
+            _same(key, label) or _same(name, label) for key, name in self.rooms.labels.items()
+        ):
+            missing.append(f"label {label!r}")
+        return missing
+
     def find(
         self,
         area: str | None = None,
