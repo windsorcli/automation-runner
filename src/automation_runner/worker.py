@@ -114,6 +114,7 @@ class Worker:
             config.mqtt.subscribe if config.mqtt else None,
             config.rooms_file,
             config.home_assistant.entities if config.home_assistant else None,
+            config.home_assistant.events if config.home_assistant else None,
         )
         if self.connection:
             triggers.current.publisher = self.connection.publish
@@ -128,7 +129,7 @@ class Worker:
                 self._enable,
             )
             self.connection.extra_filters = tuple(self.controls.filters)
-        if config.home_assistant:
+        if config.home_assistant and config.home_assistant.connects:
             self.home_assistant = HomeAssistantConnection(
                 config,
                 config.home_assistant,
@@ -142,6 +143,8 @@ class Worker:
         if config.weather and self.http:
             triggers.current.weather = Service(self.http, config)
         triggers.current.routine = config.routine
+        triggers.current.location_dir = config.location_dir
+        triggers.current.zone = config.zone
         triggers.current.enqueue = self.queue.put_nowait
 
     def stop(self) -> None:
@@ -281,7 +284,13 @@ class Worker:
         due = datetime.now(UTC)
         while True:
             now = datetime.now(UTC)
-            if timer.cron:
+            if timer.sun:
+                found = timer.sun.next_after(max(now, due))
+                if found is None:
+                    logger.error("%s does not occur in the next 366 days", timer.label)
+                    return
+                due = found
+            elif timer.cron:
                 due = timer.cron.next_after(max(now, due), zone)
             else:
                 step = timedelta(seconds=timer.seconds or 0)
@@ -291,7 +300,13 @@ class Worker:
                 await asyncio.sleep(min(wait, 30.0))
             if timer not in self.pending:
                 self.pending.add(timer)
-                self.queue.put_nowait(Tick(timer, triggers.TimeEvent(due.astimezone(zone))))
+                local = due.astimezone(zone)
+                event = (
+                    triggers.SunEvent(local, timer.sun.event)
+                    if timer.sun
+                    else triggers.TimeEvent(local)
+                )
+                self.queue.put_nowait(Tick(timer, event))
 
     async def _discard(self, seconds: float | None = None) -> None:
         # Acknowledged, so a routine that cannot run builds no backlog.

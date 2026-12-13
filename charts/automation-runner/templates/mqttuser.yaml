@@ -22,7 +22,7 @@ spec:
   topicRoots:
     - {{ $root | quote }}
   subscribe:
-    {{- $subscribe := concat ($mqtt.subscribe | default list) (list (printf "%s/state/#" $root) (printf "%s/control/+/set" $root)) }}
+    {{- $subscribe := concat (include "automation-runner.subscribe" . | fromJsonArray) (list (printf "%s/state/#" $root) (printf "%s/control/+/set" $root)) }}
     {{- if $.Values.discovery.enabled }}
     {{- $subscribe = append $subscribe "homeassistant/status" }}
     {{- end }}

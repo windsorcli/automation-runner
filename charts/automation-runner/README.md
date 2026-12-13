@@ -181,7 +181,7 @@ The pod mounts the home location at `/etc/automation/location`, with the files
 together to make the Secret `automations-location`, or set `location.secretName`
 to a Secret that you made with the keys `latitude` and `longitude`. The chart
 fails when you set both ways, or only one of the two numbers. The mount is
-optional: a routine with no location fails at `import weather`.
+optional: a routine with no location fails at `import weather`, and at `sun.on`.
 
 The weather data is from [Open-Meteo.com](https://open-meteo.com/) under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The free API is for
@@ -230,6 +230,7 @@ The chart does not compare the values. If a routine sets `requests.memory` above
 | `mqtt.tls.ca.key` | `ca.crt` | Key of the CA in the ConfigMap. |
 | `routines[].connections.home-assistant.services` | `[]` | Services as `<domain>.<service>` that the routine can call. At most 64. |
 | `routines[].connections.home-assistant.entities` | `[]` | Entity IDs that the routine can read and target. At most 256. |
+| `routines[].connections.home-assistant.events` | `[]` | Event types, such as `tag_scanned`, that the routine can trigger on. At most 16. Not `state_changed` or `call_service`. Needs a `mqtt` connection. The chart adds `homeassistant-events/<event_type>` to the subscribe filters and copies the types to the claim. |
 | `routines[].connections.home-assistant.rotation` | none | Change this string to get a new token. Needs `homeAssistantUser.create`. |
 | `routines[].connections.home-assistant.secretName` | `home-assistant-user-<routine>` | Secret with the credential. Not allowed with `homeAssistantUser.create`. |
 | `homeAssistantUser.create` | `false` | Make a `HomeAssistantUser` for each routine that uses Home Assistant. |

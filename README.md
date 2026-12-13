@@ -92,9 +92,11 @@ and gets its own copy.
 | Trigger | The handler gets |
 |---|---|
 | `@mqtt.on(filter)` | `topic`, `payload`, `raw` and `retained`. `payload` is parsed JSON, or a string if the message is not JSON. |
+| `@home_assistant.on_event(event_type, **match)` | A `HomeAssistantEvent` with `event_type`, `data`, `origin` and `time_fired`. See [React to Home Assistant events](#react-to-home-assistant-events). |
 | `@home_assistant.on_state(entity_id)` | A `StateChange` with `entity_id`, `old`, `new` and `replayed`. See [React to state changes](#react-to-state-changes). |
 | `@every(seconds=...)` | `scheduled_at`. The minimum interval is 1 second. |
 | `@cron(expression)` | `scheduled_at`. |
+| `@sun.on(event, offset=None)` | A `SunEvent` with `scheduled_at` and `event`. See [Follow the sun](#follow-the-sun). |
 | `@timer` | `scheduled_at`. The handler runs one time for each `start`. See [Timers and waits](#timers-and-waits). |
 
 Each handler is an `async` function. The filter of `mqtt.on` must be
@@ -577,7 +579,35 @@ A `State` has `state`, `attributes`, `last_changed` and `last_updated`. A change
 
 When the connection to Home Assistant stops, for example when Home Assistant restarts, the runtime does not get the changes of the gap. After it connects again, it calls the handlers one time with `replayed=True` for each entity whose `state` or `last_changed` differs from memory. `old` is the state in memory and `new` is the current state. A routine gets the last state of the gap, not each change in it. The first connect of a worker does not replay.
 
-A routine gets state changes only. Home Assistant gives a user that is not an admin no custom events, so a routine cannot get `zha_event`, `tag_scanned` or the button event of an integration. Many integrations also add an `event` entity for the buttons of a device. One `event` entity covers many buttons, and its `attributes["event_type"]` says which button. Use `on_state` on that entity.
+### React to Home Assistant events
+
+A routine with a `home-assistant` connection gets state changes from `on_state`. A user that is not an admin cannot subscribe to other events, so the access driver in the Home Assistant pod relays the event types that the routine lists in `events` to MQTT. The routine needs a `mqtt` connection, and the chart adds the subscribe filter `homeassistant-events/<event_type>` for each type. The chart refuses `state_changed` and `call_service`.
+
+`@home_assistant.on_event(event_type, **match)` calls the handler for each relayed event of one type. The type must be in `events`, or the entry file fails to load. Each keyword argument must equal the item of the event `data` with the same key. Otherwise the runtime does not call the handler.
+
+```python
+from automation_runner import devices, home_assistant
+
+garage = devices.ref("Garage door")
+
+
+@home_assistant.on_event("mobile_app_notification_action", action="CLOSE_GARAGE")
+async def close_garage(event: home_assistant.HomeAssistantEvent) -> None:
+    await garage.publish("control", "close")
+```
+
+The handler gets a `HomeAssistantEvent`:
+
+| Field | Value |
+| --- | --- |
+| `event_type` | The event type. |
+| `data` | The `data` of the event, as a `dict`. |
+| `origin` | `LOCAL` or `REMOTE`. |
+| `time_fired` | An aware `datetime`. |
+
+A message that is not a JSON object with these fields goes to no handler, and the runtime logs its topic. A routine gets an event at most one time. The persistent MQTT session keeps the events of up to 60 seconds while the routine is down. Home Assistant events that happen while the relay or the routine is down for longer are lost. A routine that has `events` and no `services` or `entities` does not open a WebSocket to Home Assistant, so it runs when Home Assistant does not run.
+
+The `test` command has no Home Assistant connection, so `on_event` raises `RegistrationError` there.
 
 While Home Assistant starts, an entity can go to `unavailable` or `unknown` and then back. The handler gets these changes. A handler SHOULD ignore these two states.
 
@@ -674,6 +704,63 @@ ready.
 The `test` command has no `http` connection, so `http.client` raises
 `RegistrationError` there.
 
+### Follow the sun
+
+The `sun` module runs a handler at dawn, sunrise, noon, sunset, or dusk. The
+runtime computes the times from the home location, with no Home Assistant and
+no network. It reads the location from the files `latitude` and `longitude` in
+`/etc/automation/location`, as the [weather](#get-the-weather) module does.
+
+```python
+from automation_runner import devices, sun
+
+porch = devices.ref("Porch light")
+
+
+@sun.on("sunset", offset="-30m")
+async def porch_on(event: sun.SunEvent) -> None:
+    await porch.publish("light_switch", "ON")
+
+
+@sun.on("sunrise")
+async def porch_off(event: sun.SunEvent) -> None:
+    await porch.publish("light_switch", "OFF")
+```
+
+| Call | Result |
+| --- | --- |
+| `@sun.on(event, offset=None)` | Runs the handler each day at the event plus the offset. |
+| `sun.next(event, offset=None)` | The next time, as an aware `datetime` in the zone of `TZ`. It is `None` when the event does not occur in the next 366 days. |
+| `sun.is_up()` | `True` when the center of the sun is above the horizon of sunrise and sunset. |
+
+| Event | Sun elevation |
+| --- | --- |
+| `dawn` | -6° before sunrise |
+| `sunrise` | -0.833° rising |
+| `noon` | the highest point |
+| `sunset` | -0.833° setting |
+| `dusk` | -6° after sunset |
+
+An offset is a `datetime.timedelta`, or a string with an optional sign, a
+number, and the unit `s`, `m`, or `h`, for example `"-30m"` or `"+1h"`. Its
+absolute value is at most 6 hours. A wrong event or offset raises
+`RegistrationError` at import. The handler gets a `SunEvent`; its
+`scheduled_at` is the time of the sun event plus the offset, in the zone of
+`TZ`.
+
+The runtime puts a sun handler on the same timer path as `cron`. It does not
+run a time that passes while the worker is not running. A reload computes the
+times again. When a day has no sunrise or no sunset, the runtime uses the next
+day that has one. When an event does not occur in the next 366 days, the runtime
+logs an error at start and does not run the handler.
+
+The routine fails at import with `RegistrationError` when `sun.on` finds no
+valid location. `sun.next` and `sun.is_up` raise `RuntimeError` in that case.
+A routine that does not use `sun` needs no location. Two decimals of latitude
+and longitude are enough: a change of 0.01° moves the times by less than 5
+seconds. The times can differ from those of Home Assistant by up to 1 minute.
+The runtime does not use the elevation of the home or the horizon of the site.
+
 ### Get the weather
 
 Add `weather: {}` under `connections` in the routine. The chart then allows
@@ -736,7 +823,7 @@ PYTHONPATH=src uv run python -m automation_runner test hall-lights.py \
 {"topic": "zigbee2mqtt/hall_light/set", "payload": {"brightness_step": -40}, "retain": false}
 ```
 
-`--fire <function>` fires the `every`, `cron`, or `timer` handler with that
+`--fire <function>` fires the `every`, `cron`, `sun`, or `timer` handler with that
 function name, for example `--fire lights_off`. Messages go first, then fires.
 A timer that a handler starts does not run by itself. The run checks each
 `wait_for` condition after each event. Before `teardown`, it cancels each
@@ -745,11 +832,14 @@ wait that did not end.
 deployment: a publish outside `--publish` and the routine's own topics
 prints with `"refused": true`. Without them, the run accepts any valid topic.
 
+`--location <folder>` gives the folder with the files `latitude` and
+`longitude` for `sun` calls.
+
 `--rooms <file>` gives the rooms file for `devices` calls. A `--message`
 on `<bridge>/bridge/devices` sets the device list of that bridge.
 
 In a pytest test, call `automation_runner.testing.run_routine(path, events)`.
-Its `rooms` argument is the rooms file.
+Its `rooms` argument is the rooms file, and `location` is the location folder.
 It returns `Result.published` and `Result.errors`.
 
 ## What the runtime does
@@ -816,9 +906,9 @@ exception message, because it can hold message data. Set
 | `AUTOMATION_MQTT_TLS` | `true` to connect with TLS. The runtime verifies the certificate and the hostname of the broker. The default is `false`. |
 | `AUTOMATION_MQTT_CA_FILE` | A file with the CAs to trust. Needs TLS. The default is the public CAs of the image. |
 | `AUTOMATION_MQTT_PORT` | Replaces the port in the `port` file. |
-| `AUTOMATION_HOME_ASSISTANT` | `{"services": [...], "entities": [...]}`. At most 64 services and 256 entities. Leave it unset for a routine without Home Assistant. |
+| `AUTOMATION_HOME_ASSISTANT` | `{"services": [...], "entities": [...], "events": [...]}`. At most 64 services, 256 entities and 16 event types. Leave it unset for a routine without Home Assistant. |
 | `AUTOMATION_HOME_ASSISTANT_SECRET_DIR` | Replaces `/etc/automation/home-assistant`. |
-| `TZ` | The time zone for `cron`. The default is UTC. |
+| `TZ` | The time zone for `cron` and `sun`. The default is UTC. |
 | `AUTOMATION_LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. The default is `INFO`. |
 
 | Mount | Content |

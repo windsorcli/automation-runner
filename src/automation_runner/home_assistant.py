@@ -5,6 +5,7 @@ from typing import Any
 
 from automation_runner import triggers
 from automation_runner.ha_connection import CallRefused, HomeAssistantError, State, StateChange
+from automation_runner.ha_events import HomeAssistantEvent, on_event
 from automation_runner.triggers import Handler, RegistrationError, StateSubscription
 
 
@@ -67,4 +68,14 @@ def on_state(entity_id: str | list[str]) -> Callable[[Handler], Handler]:
     return register
 
 
-__all__ = ["CallRefused", "HomeAssistantError", "State", "StateChange", "call", "on_state", "state"]
+__all__ = [
+    "CallRefused",
+    "HomeAssistantError",
+    "HomeAssistantEvent",
+    "State",
+    "StateChange",
+    "call",
+    "on_event",
+    "on_state",
+    "state",
+]

@@ -1,0 +1,14 @@
+images:
+  python:
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+mqttUser:
+  create: true
+homeAssistantUser:
+  create: true
+routines:
+  - name: garage
+    connections:
+      mqtt:
+        publish: ["tuya2mqtt/+/+/set"]
+      home-assistant:
+        events: ["mobile_app_notification_action", "tag_scanned"]

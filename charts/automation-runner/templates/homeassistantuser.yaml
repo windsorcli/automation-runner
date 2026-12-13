@@ -25,6 +25,10 @@ spec:
   entities:
     {{- toYaml . | nindent 4 }}
   {{- end }}
+  {{- with $ha.events }}
+  events:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
 {{- end }}
 {{- end }}
 {{- end }}
