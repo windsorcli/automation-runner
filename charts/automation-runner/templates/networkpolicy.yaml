@@ -1,4 +1,11 @@
+{{- $policy := .Values.http.egress.policy }}
+{{- $ranges := include "automation-runner.privateRanges" . | fromJson }}
 {{- range .Values.routines }}
+{{- $http := include "automation-runner.httpHosts" . | fromJsonArray }}
+{{- $proxyDns := and $http (eq $policy "cilium") }}
+{{- $connections := .connections | default dict }}
+{{- $public := and $http (eq $policy "public") }}
+{{- $rules := or (not $proxyDns) (hasKey $connections "mqtt") (hasKey $connections "home-assistant") $public }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -15,7 +22,8 @@ spec:
     - Ingress
     - Egress
   ingress: []
-  egress:
+  egress:{{ if not $rules }} []{{ end }}
+    {{- if not $proxyDns }}
     - to:
         - namespaceSelector:
             matchLabels:
@@ -28,6 +36,7 @@ spec:
           protocol: UDP
         - port: 53
           protocol: TCP
+    {{- end }}
     {{- if hasKey (.connections | default dict) "mqtt" }}
     - to:
         {{- if $.Values.mqtt.egress.to }}
@@ -63,5 +72,21 @@ spec:
       ports:
         - port: {{ $.Values.homeAssistant.egress.port }}
           protocol: TCP
+    {{- end }}
+{{- if $public }}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- toYaml $ranges.v4 | nindent 14 }}
+        - ipBlock:
+            cidr: ::/0
+            except:
+              {{- toYaml $ranges.v6 | nindent 14 }}
+      ports:
+        {{- range (include "automation-runner.httpPorts" (toJson $http) | fromJsonArray) }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
     {{- end }}
 {{- end }}

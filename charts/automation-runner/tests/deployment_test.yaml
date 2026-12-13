@@ -9,7 +9,7 @@ tests:
   - it: runs one replica of each routine and never two together
     asserts:
       - hasDocuments:
-          count: 3
+          count: 4
       - equal:
           path: spec.replicas
           value: 1
@@ -407,3 +407,160 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: Remove connections.home-assistant.rotation
+
+  - it: passes the http hosts and mounts each header Secret
+    documentIndex: 3
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUTOMATION_HTTP
+            value: '[{"header":"Authorization","host":"api.example.com","port":8443},{"host":"*"}]'
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: http-0
+            mountPath: /etc/automation/http/api.example.com
+            readOnly: true
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: http-0
+            secret:
+              secretName: example-api
+              items:
+                - key: value
+                  path: header
+              defaultMode: 0440
+              optional: true
+      - lengthEqual:
+          path: spec.template.spec.volumes
+          count: 4
+
+  - it: sets port 443 by default and reads the key that secretKey names
+    set:
+      routines:
+        - name: notify
+          connections:
+            http:
+              - host: api.example.com
+                header:
+                  name: X-Api-Key
+                  secretName: example-api
+                  secretKey: token
+              - host: other.example.org
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUTOMATION_HTTP
+            value: '[{"header":"X-Api-Key","host":"api.example.com","port":443},{"host":"other.example.org","port":443}]'
+      - equal:
+          path: spec.template.spec.volumes[1].secret.items[0].key
+          value: token
+      - lengthEqual:
+          path: spec.template.spec.volumes
+          count: 4
+
+  - it: rejects a host that occurs two times
+    set:
+      routines:
+        - name: notify
+          connections:
+            http:
+              - host: api.example.com
+              - host: api.example.com
+                port: 8443
+    asserts:
+      - failedTemplate:
+          errorPattern: '"api.example.com" occurs more than one time'
+
+  - it: rejects a port on the "*" entry
+    set:
+      routines:
+        - name: notify
+          connections:
+            http:
+              - host: "*"
+                port: 8443
+    asserts:
+      - failedTemplate:
+          errorPattern: Remove port and header from the "\*" entry
+
+  - it: rejects a header on the "*" entry
+    set:
+      routines:
+        - name: notify
+          connections:
+            http:
+              - host: "*"
+                header:
+                  name: Authorization
+                  secretName: example-api
+    asserts:
+      - failedTemplate:
+          errorPattern: Remove port and header from the "\*" entry
+
+  - it: rejects a host that is not a DNS name
+    set:
+      routines:
+        - name: notify
+          connections:
+            http:
+              - host: 203.0.113.7
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a host with a wildcard
+    set:
+      routines:
+        - name: notify
+          connections:
+            http:
+              - host: "*.example.com"
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a host in .local
+    set:
+      routines:
+        - name: notify
+          connections:
+            http:
+              - host: printer.local
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a host in .cluster.local
+    set:
+      routines:
+        - name: notify
+          connections:
+            http:
+              - host: api.default.svc.cluster.local
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects more than 8 hosts
+    set:
+      routines:
+        - name: notify
+          connections:
+            http:
+              - host: a.example.com
+              - host: b.example.com
+              - host: c.example.com
+              - host: d.example.com
+              - host: e.example.com
+              - host: f.example.com
+              - host: g.example.com
+              - host: h.example.com
+              - host: i.example.com
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects an unknown egress policy
+    set:
+      http.egress.policy: proxy
+    asserts:
+      - failedTemplate: {}

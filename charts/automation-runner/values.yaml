@@ -47,3 +47,9 @@ resources:
     memory: 48Mi
   limits:
     memory: 128Mi
+
+http:
+  egress:
+    # cilium limits egress by host name with a CiliumNetworkPolicy. public allows each
+    # public address on the ports of the routine, for a cluster with no Cilium.
+    policy: cilium

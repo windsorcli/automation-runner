@@ -1,0 +1,60 @@
+{{- if eq .Values.http.egress.policy "cilium" }}
+{{- $ranges := include "automation-runner.privateRanges" . | fromJson }}
+{{- range .Values.routines }}
+{{- $http := include "automation-runner.httpHosts" . | fromJsonArray }}
+{{- if $http }}
+{{- if not ($.Capabilities.APIVersions.Has "cilium.io/v2/CiliumNetworkPolicy") }}
+{{- fail (printf "Routine %q has an http connection, but the cluster has no cilium.io/v2 CiliumNetworkPolicy API. Install Cilium, or set http.egress.policy to public." .name) }}
+{{- end }}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ printf "automation-%s" .name | quote }}
+  namespace: {{ $.Release.Namespace | quote }}
+  labels:
+    {{- include "automation-runner.labels" (dict "root" $ "name" .name) | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      {{- include "automation-runner.selectorLabels" (dict "root" $ "name" .name) | nindent 6 }}
+  egress:
+    # The DNS proxy sees each lookup, so toFQDNs learns the addresses of each host.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+          rules:
+            dns:
+              - matchPattern: "*"
+    {{- range $http }}
+    {{- if eq .host "*" }}
+    - toCIDRSet:
+        - cidr: 0.0.0.0/0
+          except:
+            {{- toYaml $ranges.v4 | nindent 12 }}
+        - cidr: ::/0
+          except:
+            {{- toYaml $ranges.v6 | nindent 12 }}
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+    {{- else }}
+    - toFQDNs:
+        - matchName: {{ .host | quote }}
+      toPorts:
+        - ports:
+            - port: {{ .port | toString | quote }}
+              protocol: TCP
+    {{- end }}
+    {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

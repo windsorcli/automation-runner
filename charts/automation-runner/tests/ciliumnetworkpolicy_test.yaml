@@ -1,0 +1,108 @@
+suite: CiliumNetworkPolicy
+templates:
+  - ciliumnetworkpolicy.yaml
+release:
+  namespace: automations
+values:
+  - ../ci/values.yaml
+set:
+  http.egress.policy: cilium
+tests:
+  - it: makes one policy for each routine with an http connection
+    capabilities:
+      apiVersions:
+        - cilium.io/v2/CiliumNetworkPolicy
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: metadata.name
+          value: automation-status-check
+      - equal:
+          path: spec.endpointSelector.matchLabels
+          value:
+            app.kubernetes.io/name: automation-runner
+            app.kubernetes.io/instance: RELEASE-NAME
+            automation-runner.windsorcli.dev/routine: status-check
+
+  - it: sends DNS through the proxy
+    capabilities:
+      apiVersions:
+        - cilium.io/v2/CiliumNetworkPolicy
+    asserts:
+      - equal:
+          path: spec.egress[0]
+          value:
+            toEndpoints:
+              - matchLabels:
+                  k8s:io.kubernetes.pod.namespace: kube-system
+                  k8s:k8s-app: kube-dns
+            toPorts:
+              - ports:
+                  - port: "53"
+                    protocol: UDP
+                  - port: "53"
+                    protocol: TCP
+                rules:
+                  dns:
+                    - matchPattern: "*"
+
+  - it: allows each named host by name on its port
+    capabilities:
+      apiVersions:
+        - cilium.io/v2/CiliumNetworkPolicy
+    asserts:
+      - equal:
+          path: spec.egress[1]
+          value:
+            toFQDNs:
+              - matchName: api.example.com
+            toPorts:
+              - ports:
+                  - port: "8443"
+                    protocol: TCP
+
+  - it: allows each public address on 443 for the "*" entry
+    capabilities:
+      apiVersions:
+        - cilium.io/v2/CiliumNetworkPolicy
+    asserts:
+      - equal:
+          path: spec.egress[2]
+          value:
+            toCIDRSet:
+              - cidr: 0.0.0.0/0
+                except:
+                  - 10.0.0.0/8
+                  - 172.16.0.0/12
+                  - 192.168.0.0/16
+                  - 169.254.0.0/16
+                  - 100.64.0.0/10
+              - cidr: ::/0
+                except:
+                  - fc00::/7
+                  - fe80::/10
+            toPorts:
+              - ports:
+                  - port: "443"
+                    protocol: TCP
+
+  - it: makes no policy with the public policy
+    set:
+      http.egress.policy: public
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: fails when the cluster has no CiliumNetworkPolicy API
+    asserts:
+      - failedTemplate:
+          errorPattern: set http.egress.policy to public
+
+  - it: needs no Cilium API without an http routine
+    set:
+      routines:
+        - name: nightly
+    asserts:
+      - hasDocuments:
+          count: 0

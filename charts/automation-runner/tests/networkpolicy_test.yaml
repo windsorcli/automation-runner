@@ -157,3 +157,96 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: homeAssistant.egress.to
+
+  - it: allows each public address on the ports of the routine with the public policy
+    documentIndex: 3
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 2
+      - equal:
+          path: spec.egress[0].ports[0].port
+          value: 53
+      - equal:
+          path: spec.egress[1]
+          value:
+            to:
+              - ipBlock:
+                  cidr: 0.0.0.0/0
+                  except:
+                    - 10.0.0.0/8
+                    - 172.16.0.0/12
+                    - 192.168.0.0/16
+                    - 169.254.0.0/16
+                    - 100.64.0.0/10
+              - ipBlock:
+                  cidr: ::/0
+                  except:
+                    - fc00::/7
+                    - fe80::/10
+            ports:
+              - port: 8443
+                protocol: TCP
+              - port: 443
+                protocol: TCP
+
+  - it: lists port 443 one time for a named host and the "*" entry
+    set:
+      http.egress.policy: public
+      routines:
+        - name: notify
+          connections:
+            http:
+              - host: api.example.com
+              - host: "*"
+    asserts:
+      - equal:
+          path: spec.egress[1].ports
+          value:
+            - port: 443
+              protocol: TCP
+
+  - it: leaves DNS to the CiliumNetworkPolicy with the cilium policy
+    capabilities:
+      apiVersions:
+        - cilium.io/v2/CiliumNetworkPolicy
+    set:
+      http.egress.policy: cilium
+    documentIndex: 3
+    asserts:
+      - equal:
+          path: spec.egress
+          value: []
+
+  - it: keeps the other rules of an http routine with the cilium policy
+    capabilities:
+      apiVersions:
+        - cilium.io/v2/CiliumNetworkPolicy
+    set:
+      http.egress.policy: cilium
+      routines:
+        - name: notify
+          connections:
+            mqtt:
+              subscribe: ["sensors/#"]
+            http:
+              - host: api.example.com
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 1
+      - equal:
+          path: spec.egress[0].ports[0].port
+          value: 1883
+
+  - it: keeps DNS for a routine with no http connection with the cilium policy
+    capabilities:
+      apiVersions:
+        - cilium.io/v2/CiliumNetworkPolicy
+    set:
+      http.egress.policy: cilium
+    documentIndex: 1
+    asserts:
+      - equal:
+          path: spec.egress[0].ports[0].port
+          value: 53
