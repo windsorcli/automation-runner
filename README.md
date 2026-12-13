@@ -196,9 +196,7 @@ continues before the next message.
 The runtime does not keep timers or waits. When the routine restarts, each
 timer stops and each wait ends with `asyncio.CancelledError`, so `finally`
 blocks run. To act after a restart, keep a deadline in `state` and start
-the timer again in `setup`. When the routine is disabled, the runtime
-stops each timer, and each wait raises `RoutineDisabled`. The runtime does
-not log `RoutineDisabled` as an error.
+the timer again in `setup`.
 
 ### Publish
 
