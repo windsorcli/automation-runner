@@ -19,6 +19,10 @@
 {{- fail (printf "Remove connections.mqtt.rotation from routine %q, or set mqttUser.create to true." .name) }}
 {{- end }}
 {{- $ha := index $connections "home-assistant" | default dict }}
+{{- if and $ha.events (not (hasKey $connections "mqtt")) }}
+{{- fail (printf "Add connections.mqtt to routine %q, or remove its connections.home-assistant.events. A relayed event arrives over MQTT." .name) }}
+{{- end }}
+{{- $subscribe := include "automation-runner.subscribe" . | fromJsonArray }}
 {{- $http := include "automation-runner.httpHosts" . | fromJsonArray }}
 {{- $httpEnv := list }}
 {{- range $http }}
@@ -74,7 +78,7 @@ spec:
                   fieldPath: metadata.namespace
             {{- if hasKey $connections "mqtt" }}
             - name: AUTOMATION_MQTT
-              value: {{ dict "subscribe" ($mqtt.subscribe | default list) "publish" ($mqtt.publish | default list) | toJson | quote }}
+              value: {{ dict "subscribe" $subscribe "publish" ($mqtt.publish | default list) | toJson | quote }}
             {{- if $tls.enabled }}
             - name: AUTOMATION_MQTT_TLS
               value: "true"
@@ -91,7 +95,7 @@ spec:
             {{- end }}
             {{- if hasKey $connections "home-assistant" }}
             - name: AUTOMATION_HOME_ASSISTANT
-              value: {{ dict "services" ($ha.services | default list) "entities" ($ha.entities | default list) | toJson | quote }}
+              value: {{ dict "services" ($ha.services | default list) "entities" ($ha.entities | default list) | merge (ternary (dict "events" $ha.events) (dict) (not (empty $ha.events))) | toJson | quote }}
             {{- end }}
             {{- if $http }}
             - name: AUTOMATION_HTTP

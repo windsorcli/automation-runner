@@ -82,6 +82,7 @@ class Registry:
         subscribe: tuple[str, ...] | None = None,
         rooms_file: Path | None = ROOMS_FILE,
         entities: frozenset[str] | None = None,
+        events: frozenset[str] | None = None,
     ) -> None:
         """Take the declared subscribe filters and entities, or None without that connection."""
         self.resolver = Resolver(subscribe, rooms_file)
@@ -95,6 +96,7 @@ class Registry:
         self.routine = ""
         self.declared = subscribe
         self.declared_entities = entities
+        self.declared_events = events
         self.state_subscriptions: list[StateSubscription] = []
         self.subscriptions: list[Subscription] = []
         self.timers: list[Timer] = []

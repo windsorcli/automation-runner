@@ -212,6 +212,15 @@
           "maxItems": 256,
           "items": {"type": "string", "maxLength": 128, "pattern": "^[a-z0-9_]+\\.[a-z0-9_]+$"}
         },
+        "events": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9_]{1,64}$",
+            "not": {"enum": ["state_changed", "call_service"]}
+          }
+        },
         "rotation": {"type": "string"},
         "secretName": {
           "type": "string",

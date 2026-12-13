@@ -1,0 +1,128 @@
+suite: Home Assistant events
+templates:
+  - deployment.yaml
+  - homeassistantuser.yaml
+  - mqttuser.yaml
+release:
+  namespace: automations
+values:
+  - ../ci/events-values.yaml
+tests:
+  - it: copies the event types to the claim
+    template: homeassistantuser.yaml
+    asserts:
+      - equal:
+          path: spec
+          value:
+            access: read
+            events: [mobile_app_notification_action, tag_scanned]
+
+  - it: adds a relay filter for each event type to the MQTT claim
+    template: mqttuser.yaml
+    asserts:
+      - equal:
+          path: spec.subscribe
+          value:
+            - homeassistant-events/mobile_app_notification_action
+            - homeassistant-events/tag_scanned
+            - automations-garage/state/#
+
+  - it: puts the event types and the relay filters in the pod
+    template: deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUTOMATION_MQTT
+            value: '{"publish":["tuya2mqtt/+/+/set"],"subscribe":["homeassistant-events/mobile_app_notification_action","homeassistant-events/tag_scanned"]}'
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUTOMATION_HOME_ASSISTANT
+            value: '{"entities":[],"events":["mobile_app_notification_action","tag_scanned"],"services":[]}'
+
+  - it: keeps the filters of the routine before the relay filters
+    template: mqttuser.yaml
+    set:
+      routines:
+        - name: garage
+          connections:
+            mqtt:
+              subscribe: ["lutron2mqtt/+/+/action"]
+            home-assistant:
+              events: [tag_scanned]
+    asserts:
+      - equal:
+          path: spec.subscribe
+          value:
+            - lutron2mqtt/+/+/action
+            - homeassistant-events/tag_scanned
+            - automations-garage/state/#
+
+  - it: fails the render for events with no mqtt connection
+    template: deployment.yaml
+    set:
+      routines:
+        - name: garage
+          connections:
+            home-assistant:
+              events: [tag_scanned]
+    asserts:
+      - failedTemplate:
+          errorPattern: Add connections.mqtt to routine "garage"
+
+  - it: refuses state_changed
+    template: deployment.yaml
+    set:
+      routines:
+        - name: garage
+          connections:
+            mqtt: {}
+            home-assistant:
+              events: [state_changed]
+    asserts:
+      - failedTemplate: {}
+
+  - it: refuses call_service
+    template: deployment.yaml
+    set:
+      routines:
+        - name: garage
+          connections:
+            mqtt: {}
+            home-assistant:
+              events: [call_service]
+    asserts:
+      - failedTemplate: {}
+
+  - it: refuses an event type with an upper-case letter
+    template: deployment.yaml
+    set:
+      routines:
+        - name: garage
+          connections:
+            mqtt: {}
+            home-assistant:
+              events: [Tag_Scanned]
+    asserts:
+      - failedTemplate: {}
+
+  - it: refuses more than 16 event types
+    template: deployment.yaml
+    set:
+      routines:
+        - name: garage
+          connections:
+            mqtt: {}
+            home-assistant:
+              events: [e01, e02, e03, e04, e05, e06, e07, e08, e09, e10, e11, e12, e13, e14, e15, e16, e17]
+    asserts:
+      - failedTemplate: {}
+
+  - it: sets no event key for a routine without events
+    template: homeassistantuser.yaml
+    values:
+      - ../ci/core-values.yaml
+    asserts:
+      - notExists:
+          path: spec.events
