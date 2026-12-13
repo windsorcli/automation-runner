@@ -187,15 +187,20 @@ class Service:
         self.session = session
         self.zone = config.zone
         self.routine = config.routine
+        self.location_dir = config.location_dir
         self.location: Location | None = None
         self.error: str | None = None
-        try:
-            self.location = read(config.location_dir)
-        except ValueError as error:
-            self.error = str(error)
+        self._load()
         self._snapshot: Snapshot | None = None
         self._fetched = 0.0
         self._retry_at = 0.0
+
+    def _load(self) -> None:
+        try:
+            self.location = read(self.location_dir)
+            self.error = None
+        except ValueError as error:
+            self.error = str(error)
 
     def _age(self) -> float:
         return time.monotonic() - self._fetched
@@ -234,10 +239,11 @@ class Service:
 
     async def snapshot(self) -> Snapshot:
         """Return the cached result, a new one, or the stale one after a failure."""
-        if self.location is None:
-            raise Unavailable(self.error or "the routine has no location")
         if self._snapshot is not None and self._age() < FRESH_SECONDS:
             return self._snapshot
+        self._load()
+        if self.location is None:
+            raise Unavailable(self.error or "the routine has no location")
         if time.monotonic() < self._retry_at:
             return self._fallback()
         try:

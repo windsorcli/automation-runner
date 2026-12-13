@@ -17,7 +17,7 @@ from automation_runner import location, triggers
 from automation_runner.config import Config, HttpAccess
 from automation_runner.http_connection import Session
 from automation_runner.triggers import RegistrationError
-from automation_runner.weather_connection import Service
+from automation_runner.weather_connection import Service, Unavailable
 
 Handler = Callable[[httpx.Request], httpx.Response]
 
@@ -282,3 +282,20 @@ def test_location_needs_both_files(tmp_path: Path) -> None:
     (tmp_path / "latitude").write_text("10")
     with pytest.raises(ValueError, match="not readable"):
         location.read(tmp_path)
+
+
+@arun
+async def test_a_location_that_appears_later_is_read_at_the_next_request(
+    home: Config, tmp_path: Path
+) -> None:
+    empty = tmp_path / "later"
+    empty.mkdir()
+    service, seen = connect(dataclasses.replace(home, location_dir=empty), ok)
+    assert service.error is not None
+    with pytest.raises(Unavailable):
+        await service.snapshot()
+    (empty / "latitude").write_text("10.126")
+    (empty / "longitude").write_text("20")
+    await service.snapshot()
+    assert seen[0].url.params["latitude"] == "10.13"
+    assert service.error is None
