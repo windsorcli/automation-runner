@@ -33,7 +33,8 @@ pytestmark = pytest.mark.skipif(not (IMAGE or MOSQUITTO), reason="no Mosquitto b
 
 ACL = """
 user automations-hall-lights
-topic readwrite automations-hall-lights/#
+topic write automations-hall-lights/#
+topic read automations-hall-lights/state/#
 topic read sensors/#
 topic write lights/#
 user admin
