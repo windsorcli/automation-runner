@@ -257,7 +257,7 @@ async def test_the_log_has_no_query_string(weather: Any, caplog: pytest.LogCaptu
     with caplog.at_level(logging.INFO, logger="runtime"):
         await load().current()
     text = " ".join(record.getMessage() for record in caplog.records)
-    assert "api.open-meteo.com" in text
+    assert "http GET api.open-meteo.com 200" in text
     assert "47.61" not in text
 
 

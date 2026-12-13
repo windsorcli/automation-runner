@@ -597,6 +597,7 @@ in `/etc/automation/location`.
 ```python
 from automation_runner import log, weather
 
+
 async def check() -> None:
     now = await weather.current()
     log.info("outside: %s C", now.temperature_c)
