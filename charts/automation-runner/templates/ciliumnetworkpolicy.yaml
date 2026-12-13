@@ -1,10 +1,10 @@
 {{- if eq .Values.http.egress.policy "cilium" }}
 {{- $ranges := include "automation-runner.privateRanges" . | fromJson }}
 {{- range .Values.routines }}
-{{- $http := include "automation-runner.httpHosts" . | fromJsonArray }}
+{{- $http := include "automation-runner.egressHosts" . | fromJsonArray }}
 {{- if $http }}
 {{- if not ($.Capabilities.APIVersions.Has "cilium.io/v2/CiliumNetworkPolicy") }}
-{{- fail (printf "Routine %q has an http connection, but the cluster has no cilium.io/v2 CiliumNetworkPolicy API. Install Cilium, or set http.egress.policy to public." .name) }}
+{{- fail (printf "Routine %q has an http or a weather connection, but the cluster has no cilium.io/v2 CiliumNetworkPolicy API. Install Cilium, or set http.egress.policy to public." .name) }}
 {{- end }}
 ---
 apiVersion: cilium.io/v2

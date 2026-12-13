@@ -1,7 +1,7 @@
 {{- $policy := .Values.http.egress.policy }}
 {{- $ranges := include "automation-runner.privateRanges" . | fromJson }}
 {{- range .Values.routines }}
-{{- $http := include "automation-runner.httpHosts" . | fromJsonArray }}
+{{- $http := include "automation-runner.egressHosts" . | fromJsonArray }}
 {{- $proxyDns := and $http (eq $policy "cilium") }}
 {{- $connections := .connections | default dict }}
 {{- $public := and $http (eq $policy "public") }}
