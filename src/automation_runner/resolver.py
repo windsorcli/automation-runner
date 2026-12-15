@@ -193,7 +193,15 @@ def parse_bridge_devices(raw: bytes, base: str = "") -> list[_BridgeDevice]:
         if not isinstance(item, dict) or item.get("id") is None or not item.get("name"):
             continue
         area = item.get("area")
-        found.append(_BridgeDevice(str(item["id"]), str(item["name"]), str(area) if area else None))
+        exposes = item.get("exposes")
+        found.append(
+            _BridgeDevice(
+                str(item["id"]),
+                str(item["name"]),
+                str(area) if area else None,
+                tuple(exposes) if isinstance(exposes, list) else (),
+            )
+        )
     return found
 
 
