@@ -471,7 +471,8 @@ message for each Zigbee member. To send several keys in one message, use
 `mqtt.publish(ref.topic("state"), {...})`.
 
 `devices.on` subscribes to `zigbee2mqtt/#`, or to `zigbee2mqtt/+` when only
-that filter is in `subscribe`. A Zigbee device has one state topic,
+that filter is in `subscribe`. The `+` filter does not match a `friendly_name`
+with a `/`, so the runtime logs a warning when it uses `+`. A Zigbee device has one state topic,
 `zigbee2mqtt/<friendly_name>`, with a JSON object. The runtime reads `key`
 from the object and calls the handler with `payload` set to the value
 and `raw` set to the whole message. The handler runs when the value

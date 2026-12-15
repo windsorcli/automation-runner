@@ -555,10 +555,12 @@ def test_on_zigbee_action_runs_for_each_message_that_has_it(zigbee: triggers.Reg
 
 
 def test_on_zigbee_uses_the_plus_filter_when_only_that_is_declared(
-    zigbee: triggers.Registry,
+    zigbee: triggers.Registry, caplog: pytest.LogCaptureFixture
 ) -> None:
     triggers.current = triggers.Registry(("zigbee2mqtt/+",), None)
-    devices.on(devices.ref("zigbee2mqtt/Studio Neon"), "state")(handler)
+    with caplog.at_level(logging.WARNING, logger="runtime"):
+        devices.on(devices.ref("zigbee2mqtt/Studio Neon"), "state")(handler)
+    assert "does not match a Zigbee2MQTT name with a '/'" in caplog.text
     assert [s.topic_filter for s in triggers.current.subscriptions] == ["zigbee2mqtt/+"]
 
 

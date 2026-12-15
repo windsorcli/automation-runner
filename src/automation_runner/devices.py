@@ -255,6 +255,12 @@ def on(
         and any(topics.covers(granted, f"{base}/+/{key}/{suffix}") for granted in declared)
     ]
     zigbee = _zigbee_filter(declared) if ZIGBEE in bases else None
+    if zigbee == f"{ZIGBEE}/+":
+        logger.warning(
+            "the filter %s does not match a Zigbee2MQTT name with a '/'; declare %s/#",
+            zigbee,
+            ZIGBEE,
+        )
     if not filters and zigbee is None:
         wanted = " or ".join(
             f"{ZIGBEE}/#" if base == ZIGBEE else f"{base}/+/{key}/{suffix}" for base in bases
