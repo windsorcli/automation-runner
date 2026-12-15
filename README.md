@@ -427,6 +427,7 @@ devices.
 | `ref.resolve()` | The `Device`, with `bridge`, `id`, `name`, `key`, `name_by_user`, `area_id`, `floor_id` and `labels`. |
 | `ref.topic(key, suffix="set")` | `<bridge>/<id>/<key>/<suffix>`. For a Zigbee device: `zigbee2mqtt/<ieee_address>/<suffix>`. |
 | `await ref.publish(key, payload)` | Sends `payload` to `ref.topic(key)` with `mqtt.publish`. For a Zigbee device, it sends `{key: payload}`. |
+| `await ref.light(state=, brightness=, color_temp=, color=)` | Sets a light or switch from the `exposes` of the device; see [Lights](#lights). Returns `False` when a message was refused or dropped. |
 | `devices.find(area=, floor=, label=, bridge=)` | Each device that matches all of the filters that you give. |
 | `@devices.on(ref, key, suffix="state")` | Calls the handler for messages on the topic of the device. |
 
@@ -510,6 +511,7 @@ async def evening(event):
 | `devices.select(area=, floor=, label=, bridge=)` | The devices that match each argument that you give. Give at least one. |
 | `group.devices()` | The members as `list[Device]`, in the order of the resolver. |
 | `await group.publish(key, payload)` | Sends `payload` to the `set` topic of `key` of each member, with `mqtt.publish`. |
+| `await group.light(state=, brightness=, color_temp=, color=)` | Sets the light or switch of each member; see [Lights](#lights). Returns the members whose message was refused or dropped. |
 | `group.member(topic)` | The member that the topic addresses, or `None`. |
 | `@devices.on(group, key, suffix="state")` | Calls the handler for messages of each member. |
 
@@ -530,6 +532,54 @@ then raises `PublishError`.
 handler only when the device of the topic is a member, and drops the
 messages of the other devices. The handler gets the `mqtt.Message`;
 `group.member(event.topic)` returns the device.
+
+#### Lights
+
+`ref.light` and `group.light` set a light with one vocabulary for Tuya,
+Lutron, and Zigbee2MQTT devices, so one call sets a room with all three.
+Each call needs at least one argument.
+
+```python
+room = devices.in_area("Studio")
+
+
+@cron("0 22 * * *")
+async def dim(event):
+    await room.light(brightness=20, color_temp=2700)
+```
+
+| Argument | Value |
+|---|---|
+| `state` | `"ON"` or `"OFF"`. |
+| `brightness` | A percent from 0 to 100. 0 turns the light off. 1 to 100 turns it on at that level. |
+| `color_temp` | Kelvin, from 1000 to 10000. |
+| `color` | `"#RRGGBB"`. |
+
+A value out of range, or `state="OFF"` with a brightness of 1 or more,
+raises `ValueError` before the call sends a message. A brightness of 1 or
+more never sends `state`, because the device turns on at that level.
+
+The runtime reads the first `light` expose of the device, or the first
+`switch` expose when there is no `light`, from `bridge/devices` of the
+bridge. Each bridge must publish `exposes`: tuya2mqtt and lutron2mqtt in
+each item, and Zigbee2MQTT in `definition.exposes`. The runtime maps each value to
+the range of the device:
+
+- `brightness` becomes `round(percent * value_max / 100)`, held to the range
+  of the feature and to 1 or more. A device with no brightness feature gets
+  the `value_on` of its state feature.
+- `color_temp` on Zigbee2MQTT becomes mireds, `round(1e6 / K)`, held to the range
+  of the feature. With `kelvin_min` and `kelvin_max` on the feature, the
+  value is a linear map of the Kelvin value into `value_min` to `value_max`.
+- `color` becomes CIE x/y for a `color_xy` feature.
+
+A Zigbee2MQTT device gets one JSON object on `zigbee2mqtt/<ieee_address>/set`.
+Tuya and Lutron devices get one message for each property, in the order
+state, brightness, color_temp. The runtime skips a value that the device has no
+feature for and logs it at debug level. A device with no `light` or
+`switch` expose is skipped by a group at debug level, and raises
+`ValueError` with the device key from a ref. `group.light` returns the
+members whose message was refused or dropped, as `group.publish` does.
 
 #### The rooms file
 

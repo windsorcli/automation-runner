@@ -6,7 +6,7 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
-from automation_runner import mqtt, topics, triggers
+from automation_runner import light, mqtt, topics, triggers
 from automation_runner.connection import PublishError
 from automation_runner.resolver import BRIDGES, ZIGBEE, Device, DeviceError
 from automation_runner.triggers import Handler, RegistrationError, Subscription
@@ -27,6 +27,13 @@ def _send(device: Device, key: str, payload: Any) -> tuple[str, Any]:
     if device.bridge == ZIGBEE:
         return f"{ZIGBEE}/{device.id}/set", {key: payload}
     return f"{device.bridge}/{device.id}/{key}/set", payload
+
+
+def _messages(device: Device, steps: list[tuple[str, Any]]) -> list[tuple[str, Any]]:
+    """Return the messages for `(property, value)` steps: one JSON object for Zigbee2MQTT."""
+    if device.bridge == ZIGBEE:
+        return [(f"{ZIGBEE}/{device.id}/set", dict(steps))] if steps else []
+    return [(f"{device.bridge}/{device.id}/{key}/set", value) for key, value in steps]
 
 
 class DeviceRef:
@@ -70,6 +77,27 @@ class DeviceRef:
         """
         _level(key, "key")
         return await mqtt.publish(*_send(self.resolve(), key, payload))
+
+    async def light(
+        self,
+        *,
+        state: str | None = None,
+        brightness: float | None = None,
+        color_temp: float | None = None,
+        color: str | None = None,
+    ) -> bool:
+        """Set the light or switch of the device from its `exposes`; see `DeviceGroup.light`.
+
+        Raises `ValueError` for a bad request, or for a device with no light or switch
+        expose. Returns False when a publish rule refused or dropped a message.
+        """
+        request = light.check(state, brightness, color_temp, color)
+        device = self.resolve()
+        steps = light.plan(device, request)
+        if steps is None:
+            raise ValueError(f"{device.key} has no light or switch expose")
+        sent = [await mqtt.publish(*message) for message in _messages(device, steps)]
+        return all(sent)
 
 
 def ref(name: str, area: str | None = None) -> DeviceRef:
@@ -161,19 +189,56 @@ class DeviceGroup:
         `PublishError` after the last member when the broker did not take a message.
         """
         _level(key, "key")
+        return await self._send_each(key, lambda device: [_send(device, key, payload)])
+
+    async def light(
+        self,
+        *,
+        state: str | None = None,
+        brightness: float | None = None,
+        color_temp: float | None = None,
+        color: str | None = None,
+    ) -> list[Device]:
+        """Set the light or switch of each member from its `exposes`.
+
+        `state` is `ON` or `OFF`. `brightness` is a percent: 0 turns the light off, and
+        1 to 100 turns it on at that level, so a brightness of 1 or more sends no state.
+        `color_temp` is Kelvin, 1000 to 10000. `color` is `#RRGGBB`. A bad value raises
+        `ValueError` before any message. A value that a device has no feature for is
+        skipped, and so is a member with no light or switch expose.
+
+        Zigbee2MQTT gets one JSON object; the other bridges get one message for each
+        property, in the order state, brightness, color_temp. Returns the members whose
+        message a publish rule refused or dropped, as `publish` does.
+        """
+        request = light.check(state, brightness, color_temp, color)
+
+        def messages(device: Device) -> list[tuple[str, Any]]:
+            steps = light.plan(device, request)
+            if steps is None:
+                logger.debug("%s has no light or switch expose; skipped", device.key)
+                return []
+            return _messages(device, steps)
+
+        return await self._send_each("light", messages)
+
+    async def _send_each(
+        self, what: str, messages: Callable[[Device], list[tuple[str, Any]]]
+    ) -> list[Device]:
         members = self.devices()
         if len(members) > MAX_MEMBERS:
             raise ValueError(
                 f"{self!r} has {len(members)} members; the limit is {MAX_MEMBERS}. Split the group."
             )
         if not members:
-            logger.warning("%r has no members; nothing sent to %s", self, key)
+            logger.warning("%r has no members; nothing sent to %s", self, what)
             return []
         refused: list[Device] = []
         failed: list[Device] = []
         for device in members:
             try:
-                if not await mqtt.publish(*_send(device, key, payload)):
+                results = [await mqtt.publish(*message) for message in messages(device)]
+                if not all(results):
                     refused.append(device)
             except PublishError:
                 failed.append(device)
