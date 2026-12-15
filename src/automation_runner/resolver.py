@@ -5,7 +5,7 @@ import logging
 import os
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +13,8 @@ import yaml
 
 from automation_runner import topics
 
-BRIDGES = ("tuya2mqtt", "lutron2mqtt")
+BRIDGES = ("tuya2mqtt", "lutron2mqtt", "zigbee2mqtt")
+ZIGBEE = "zigbee2mqtt"
 ROOMS_FILE = Path("/etc/automation/rooms/rooms.yaml")
 _ID = re.compile(r"[a-z0-9_]+")
 _MAX_LISTED = 20
@@ -40,11 +41,17 @@ class Device:
     area_id: str | None = None
     floor_id: str | None = None
     labels: tuple[str, ...] = ()
+    exposes: tuple[Any, ...] = field(default=(), compare=False)
 
     @property
     def key(self) -> str:
         """The device key, `<bridge>/<name>`."""
         return f"{self.bridge}/{self.name}"
+
+    @property
+    def keys(self) -> tuple[str, ...]:
+        """Each device key that matches the device; a Zigbee device also has `<bridge>/<id>`."""
+        return (self.key, f"{self.bridge}/{self.id}") if self.bridge == ZIGBEE else (self.key,)
 
 
 @dataclass(frozen=True)
@@ -52,6 +59,7 @@ class _BridgeDevice:
     id: str
     name: str
     area: str | None
+    exposes: tuple[Any, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -155,11 +163,31 @@ def parse_rooms(text: str) -> Rooms:
     return Rooms(floors, areas, labels, devices)
 
 
-def parse_bridge_devices(raw: bytes) -> list[_BridgeDevice]:
+def _parse_zigbee(items: list[Any]) -> list[_BridgeDevice]:
+    found = []
+    for item in items:
+        if not isinstance(item, dict) or item.get("type") == "Coordinator" or item.get("disabled"):
+            continue
+        ieee, name = item.get("ieee_address"), item.get("friendly_name")
+        if not ieee or not name:
+            continue
+        definition = item.get("definition")
+        exposes = definition.get("exposes") if isinstance(definition, dict) else None
+        found.append(
+            _BridgeDevice(
+                str(ieee), str(name), None, tuple(exposes) if isinstance(exposes, list) else ()
+            )
+        )
+    return found
+
+
+def parse_bridge_devices(raw: bytes, base: str = "") -> list[_BridgeDevice]:
     """Read the JSON list of `<base>/bridge/devices`."""
     items = json.loads(raw)
     if not isinstance(items, list):
         raise ValueError("the device list is not a JSON list")
+    if base == ZIGBEE:
+        return _parse_zigbee(items)
     found = []
     for item in items:
         if not isinstance(item, dict) or item.get("id") is None or not item.get("name"):
@@ -196,6 +224,7 @@ class Resolver:
         self.lists: dict[str, list[_BridgeDevice]] = {}
         self._stamp: tuple[int, int, int] | None = None
         self._warned = False
+        self._double_keys: set[tuple[str, str]] = set()
 
     @staticmethod
     def topic(base: str) -> str:
@@ -214,7 +243,7 @@ class Resolver:
     def update(self, base: str, raw: bytes) -> None:
         """Take a new device list of a bridge; keep the old list when it is not valid."""
         try:
-            self.lists[base] = parse_bridge_devices(raw)
+            self.lists[base] = parse_bridge_devices(raw, base)
         except (ValueError, RecursionError):
             logger.warning("the device list of %s is not valid JSON; keeping the last list", base)
 
@@ -253,8 +282,24 @@ class Resolver:
             return
         logger.info("read the rooms file %s", self.rooms_file)
 
+    def _entry(self, base: str, item: _BridgeDevice) -> _Entry | None:
+        by_name = self.rooms.devices.get(f"{base}/{item.name}".casefold())
+        if base != ZIGBEE:
+            return by_name
+        by_id = self.rooms.devices.get(f"{base}/{item.id}".casefold())
+        if by_id is not None and by_name is not None and (base, item.id) not in self._double_keys:
+            self._double_keys.add((base, item.id))
+            logger.warning(
+                "the rooms file has entries for %s/%s and %s/%s; using the entry with the IEEE key",
+                base,
+                item.id,
+                base,
+                item.name,
+            )
+        return by_id if by_id is not None else by_name
+
     def _join(self, base: str, item: _BridgeDevice) -> Device:
-        entry = self.rooms.devices.get(f"{base}/{item.name}".casefold())
+        entry = self._entry(base, item)
         area_id = slug(item.area) if item.area else None
         if area_id is not None:
             area_id = next(
@@ -276,6 +321,7 @@ class Resolver:
             area_id,
             floor_id,
             entry.labels if entry else (),
+            item.exposes,
         )
 
     def devices(self) -> list[Device]:
@@ -295,7 +341,7 @@ class Resolver:
             device
             for device in known
             if _same(device.name_by_user, name)
-            or _same(device.key, name)
+            or any(_same(key, name) for key in device.keys)
             or _same(device.name, name)
         ]
         if area is not None:
