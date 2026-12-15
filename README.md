@@ -389,8 +389,8 @@ setup MUST allow the user to use these topics.
 
 ### Address devices by name
 
-The `devices` module finds tuya2mqtt and lutron2mqtt devices by name, so a
-routine does not hard-code a device ID:
+The `devices` module finds tuya2mqtt, lutron2mqtt, and Zigbee2MQTT devices by
+name, so a routine does not hard-code a device ID:
 
 ```python
 from automation_runner import devices
@@ -425,8 +425,8 @@ devices.
 | Call | Result |
 |---|---|
 | `ref.resolve()` | The `Device`, with `bridge`, `id`, `name`, `key`, `name_by_user`, `area_id`, `floor_id` and `labels`. |
-| `ref.topic(key, suffix="set")` | `<bridge>/<id>/<key>/<suffix>` |
-| `await ref.publish(key, payload)` | Sends `payload` to `ref.topic(key)` with `mqtt.publish`. |
+| `ref.topic(key, suffix="set")` | `<bridge>/<id>/<key>/<suffix>`. For a Zigbee device: `zigbee2mqtt/<ieee_address>/<suffix>`. |
+| `await ref.publish(key, payload)` | Sends `payload` to `ref.topic(key)` with `mqtt.publish`. For a Zigbee device, it sends `{key: payload}`. |
 | `devices.find(area=, floor=, label=, bridge=)` | Each device that matches all of the filters that you give. |
 | `@devices.on(ref, key, suffix="state")` | Calls the handler for messages on the topic of the device. |
 
@@ -436,6 +436,53 @@ the bridge of the key. When a message arrives and the ref does not
 resolve, the runtime logs an error and skips the message. At start, the
 runtime waits up to 30 seconds for the device lists, then logs an error
 for each `devices.on` ref that does not resolve.
+
+#### Zigbee2MQTT devices
+
+The resolver reads `zigbee2mqtt/bridge/devices` when a `subscribe` filter
+covers it, for example `zigbee2mqtt/#`. It skips the coordinator, disabled
+devices, and entries with no `ieee_address` or `friendly_name`. The base
+topic is always `zigbee2mqtt`. A routine reads the `definition.exposes` of
+a device from `ref.resolve().exposes`.
+
+The device ID is the `ieee_address`, and the bridge name is the
+`friendly_name`. A Zigbee device has two device keys, `zigbee2mqtt/<friendly_name>`
+and `zigbee2mqtt/<ieee_address>`, and a name matches either one. An entry
+of the rooms file MAY use either key. Use the IEEE key: it does not change
+when you rename the device. When the file has an entry for each key of one
+device, the runtime uses the entry with the IEEE key and logs a warning. A
+ref or entry with the old `friendly_name` stops matching after a rename.
+
+```python
+from automation_runner import devices
+
+neon = devices.ref("zigbee2mqtt/0x00124b0023b88a5b")
+
+
+@devices.on(neon, "state")
+async def changed(event):
+    if event.payload == "ON":
+        await neon.publish("brightness", 254)
+```
+
+A command goes to `zigbee2mqtt/<ieee_address>/set` as the JSON object
+`{key: payload}`, so a rename does not misroute it. `group.publish` sends one
+message for each Zigbee member. To send several keys in one message, use
+`mqtt.publish(ref.topic("state"), {...})`.
+
+`devices.on` subscribes to `zigbee2mqtt/#`, or to `zigbee2mqtt/+` when only
+that filter is in `subscribe`. The `+` filter does not match a `friendly_name`
+with a `/`, so the runtime logs a warning when it uses `+`. A Zigbee device has one state topic,
+`zigbee2mqtt/<friendly_name>`, with a JSON object. The runtime reads `key`
+from the object and calls the handler with `payload` set to the value
+and `raw` set to the whole message. The handler runs when the value
+differs from the last value that the worker saw for that device and key.
+The first value counts, and a reload clears the values. For the key
+`action`, the handler runs for each message that has a non-empty `action`.
+A suffix other than `state` on a ref or group with an explicit
+`zigbee2mqtt` bridge raises `RegistrationError`. Other refs and groups skip
+Zigbee devices for that suffix. `group.member(topic)` returns the member
+whose state topic is `topic`.
 
 #### Device groups
 

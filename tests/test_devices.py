@@ -382,3 +382,229 @@ def test_run_routine_runs_a_group_with_no_home_assistant(tmp_path: Path) -> None
         "tuya2mqtt/p1/brightness/set",
         "tuya2mqtt/p2/brightness/set",
     ]
+
+
+ZIGBEE_LIST = json.dumps(
+    [
+        {"ieee_address": "0x00", "friendly_name": "Coordinator", "type": "Coordinator"},
+        {
+            "ieee_address": "0x00124b0023b88a5b",
+            "friendly_name": "Studio Neon",
+            "type": "Router",
+            "definition": {"exposes": [{"type": "switch", "features": []}]},
+        },
+        {"ieee_address": "0x02", "friendly_name": "Off", "type": "EndDevice", "disabled": True},
+        {"ieee_address": "0x03", "type": "EndDevice"},
+        {"friendly_name": "Nothing", "type": "EndDevice"},
+    ]
+)
+
+
+@pytest.fixture
+def zigbee(tmp_path: Path) -> triggers.Registry:
+    rooms = tmp_path / "rooms.yaml"
+    rooms.write_text(
+        "areas:\n  - area_id: studio\n    name: Studio\n"
+        "labels:\n  - label_id: neon\n    name: Neon\n"
+        "devices:\n  - device: zigbee2mqtt/0x00124b0023b88a5b\n"
+        "    name_by_user: Neon plug\n    area_id: studio\n    labels: [neon]\n"
+    )
+    triggers.current = triggers.Registry(("zigbee2mqtt/#",), rooms)
+    triggers.current.resolver.update("zigbee2mqtt", ZIGBEE_LIST.encode())
+    return triggers.current
+
+
+def sink(registry: triggers.Registry) -> list[tuple[str, object]]:
+    sent: list[tuple[str, object]] = []
+
+    async def publisher(topic: str, payload: object, retain: bool) -> bool:
+        sent.append((topic, payload))
+        return True
+
+    registry.publisher = publisher
+    return sent
+
+
+def test_zigbee_discovery_skips_coordinator_disabled_and_incomplete(
+    zigbee: triggers.Registry,
+) -> None:
+    found = devices.find(bridge="zigbee2mqtt")
+    assert [(d.id, d.name) for d in found] == [("0x00124b0023b88a5b", "Studio Neon")]
+    assert found[0].exposes == ({"type": "switch", "features": []},)
+    assert found[0].area_id == "studio"
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["Studio Neon", "zigbee2mqtt/Studio Neon", "zigbee2mqtt/0x00124b0023b88a5b", "Neon plug"],
+)
+def test_a_zigbee_device_matches_both_keys(zigbee: triggers.Registry, name: str) -> None:
+    assert devices.ref(name).resolve().id == "0x00124b0023b88a5b"
+
+
+def test_a_rename_keeps_the_ieee_key_and_drops_the_old_name(zigbee: triggers.Registry) -> None:
+    renamed = [{"ieee_address": "0x00124b0023b88a5b", "friendly_name": "Neon Sign"}]
+    zigbee.resolver.update("zigbee2mqtt", json.dumps(renamed).encode())
+    assert devices.ref("zigbee2mqtt/0x00124b0023b88a5b").resolve().name == "Neon Sign"
+    assert devices.ref("Neon plug").resolve().area_id == "studio"
+    with pytest.raises(devices.DeviceError):
+        devices.ref("Studio Neon").resolve()
+
+
+def test_both_keys_in_the_rooms_file_use_the_ieee_entry_and_warn(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rooms = tmp_path / "rooms.yaml"
+    rooms.write_text(
+        "areas:\n  - area_id: studio\n    name: Studio\n  - area_id: loft\n    name: Loft\n"
+        "devices:\n  - device: zigbee2mqtt/Studio Neon\n    area_id: loft\n"
+        "  - device: zigbee2mqtt/0x00124b0023b88a5b\n    area_id: studio\n"
+    )
+    triggers.current = triggers.Registry(("zigbee2mqtt/#",), rooms)
+    triggers.current.resolver.update("zigbee2mqtt", ZIGBEE_LIST.encode())
+    with caplog.at_level(logging.WARNING, logger="runtime"):
+        assert devices.ref("Studio Neon").resolve().area_id == "studio"
+        devices.find()
+    assert caplog.text.count("using the entry with the IEEE key") == 1
+    assert "zigbee2mqtt/Studio Neon" in caplog.text
+
+
+def test_zigbee_topic_and_publish(zigbee: triggers.Registry) -> None:
+    sent = sink(zigbee)
+    ref = devices.ref("Neon plug")
+    assert ref.topic("state") == "zigbee2mqtt/0x00124b0023b88a5b/set"
+    assert ref.topic("state", "get") == "zigbee2mqtt/0x00124b0023b88a5b/get"
+    assert asyncio.run(ref.publish("state", "ON"))
+    assert sent == [("zigbee2mqtt/0x00124b0023b88a5b/set", {"state": "ON"})]
+
+
+def test_group_publish_sends_one_message_for_each_zigbee_member(
+    zigbee: triggers.Registry,
+) -> None:
+    sent = sink(zigbee)
+    zigbee.resolver.update(
+        "zigbee2mqtt",
+        json.dumps(
+            [
+                {"ieee_address": "0x01", "friendly_name": "Studio/Lamp"},
+                {"ieee_address": "0x00124b0023b88a5b", "friendly_name": "Studio Neon"},
+            ]
+        ).encode(),
+    )
+    group = devices.select(area="studio")
+    assert asyncio.run(group.publish("state", "OFF")) == []
+    assert sent == [("zigbee2mqtt/0x00124b0023b88a5b/set", {"state": "OFF"})]
+    assert group.member("zigbee2mqtt/Studio Neon") is not None
+    assert group.member("zigbee2mqtt/0x00124b0023b88a5b") is None
+
+
+def deliver_all(handle: object, messages: list[tuple[str, object]]) -> None:
+    async def go() -> None:
+        for topic, payload in messages:
+            raw = json.dumps(payload).encode()
+            await handle(mqtt.Message(topic, payload, raw, False))  # type: ignore[operator]
+
+    asyncio.run(go())
+
+
+def test_on_zigbee_runs_the_handler_when_the_value_changes(zigbee: triggers.Registry) -> None:
+    seen: list[tuple[object, bytes]] = []
+
+    async def record(event: mqtt.Message) -> None:
+        seen.append((event.payload, event.raw))
+
+    devices.on(devices.ref("Neon plug"), "state")(record)
+    assert [s.topic_filter for s in zigbee.subscriptions] == ["zigbee2mqtt/#"]
+    topic = "zigbee2mqtt/Studio Neon"
+    deliver_all(
+        zigbee.subscriptions[-1].handler,
+        [
+            (topic, {"state": "ON", "linkquality": 1}),
+            (topic, {"state": "ON", "linkquality": 2}),
+            (topic, {"linkquality": 3}),
+            ("zigbee2mqtt/Other", {"state": "OFF"}),
+            ("zigbee2mqtt/bridge/state", {"state": "online"}),
+            (topic + "/set", {"state": "OFF"}),
+            (topic, {"state": "OFF"}),
+            (topic, {"state": "ON"}),
+        ],
+    )
+    assert [payload for payload, _ in seen] == ["ON", "OFF", "ON"]
+    assert json.loads(seen[0][1]) == {"state": "ON", "linkquality": 1}
+
+
+def test_on_zigbee_action_runs_for_each_message_that_has_it(zigbee: triggers.Registry) -> None:
+    seen: list[object] = []
+
+    async def record(event: mqtt.Message) -> None:
+        seen.append(event.payload)
+
+    devices.on(devices.select(label="neon"), "action")(record)
+    topic = "zigbee2mqtt/Studio Neon"
+    deliver_all(
+        zigbee.subscriptions[-1].handler,
+        [
+            (topic, {"action": "single"}),
+            (topic, {"action": "single"}),
+            (topic, {"action": ""}),
+            (topic, {"state": "ON"}),
+            (topic, {"action": "double"}),
+        ],
+    )
+    assert seen == ["single", "single", "double"]
+
+
+def test_on_zigbee_uses_the_plus_filter_when_only_that_is_declared(
+    zigbee: triggers.Registry, caplog: pytest.LogCaptureFixture
+) -> None:
+    triggers.current = triggers.Registry(("zigbee2mqtt/+",), None)
+    with caplog.at_level(logging.WARNING, logger="runtime"):
+        devices.on(devices.ref("zigbee2mqtt/Studio Neon"), "state")(handler)
+    assert "does not match a Zigbee2MQTT name with a '/'" in caplog.text
+    assert [s.topic_filter for s in triggers.current.subscriptions] == ["zigbee2mqtt/+"]
+
+
+def test_on_zigbee_refuses_another_suffix_for_an_explicit_ref(zigbee: triggers.Registry) -> None:
+    with pytest.raises(triggers.RegistrationError, match="suffix"):
+        devices.on(devices.ref("zigbee2mqtt/Studio Neon"), "state", "action")
+    with pytest.raises(triggers.RegistrationError, match="suffix"):
+        devices.on(devices.select(bridge="zigbee2mqtt"), "state", "action")
+
+
+def test_on_zigbee_with_another_suffix_skips_zigbee_for_a_plain_name(
+    registry: triggers.Registry,
+) -> None:
+    triggers.current = triggers.Registry(("zigbee2mqtt/#", "lutron2mqtt/#"), None)
+    devices.on(devices.ref("Loft Pico"), "button_1", "action")(handler)
+    assert [s.topic_filter for s in triggers.current.subscriptions] == [
+        "lutron2mqtt/+/button_1/action"
+    ]
+
+
+def test_on_an_undeclared_zigbee_filter_is_refused() -> None:
+    triggers.current = triggers.Registry(("tuya2mqtt/#",), None)
+    with pytest.raises(triggers.RegistrationError, match="zigbee2mqtt/#"):
+        devices.on(devices.ref("zigbee2mqtt/Studio Neon"), "state")
+
+
+def test_run_routine_reads_the_zigbee_list(tmp_path: Path) -> None:
+    routine = tmp_path / "r.py"
+    routine.write_text(
+        "from automation_runner import devices\n"
+        "plug = devices.ref('zigbee2mqtt/Studio Neon')\n"
+        "@devices.on(plug, 'state')\n"
+        "async def changed(event):\n"
+        "    await plug.publish('state', 'OFF')\n"
+    )
+    result = run_routine(
+        routine,
+        [
+            Message("zigbee2mqtt/bridge/devices", ZIGBEE_LIST),
+            Message("zigbee2mqtt/Studio Neon", '{"state": "ON"}'),
+        ],
+        subscribe=("zigbee2mqtt/#",),
+        publish=("zigbee2mqtt/+/set",),
+    )
+    assert [(m.topic, m.payload) for m in result.published] == [
+        ("zigbee2mqtt/0x00124b0023b88a5b/set", {"state": "OFF"})
+    ]

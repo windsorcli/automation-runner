@@ -1,13 +1,14 @@
 """Address bridge devices by name instead of by topic ID."""
 
 import functools
+import json
 import logging
 from collections.abc import Callable
 from typing import Any
 
 from automation_runner import mqtt, topics, triggers
 from automation_runner.connection import PublishError
-from automation_runner.resolver import BRIDGES, Device, DeviceError
+from automation_runner.resolver import BRIDGES, ZIGBEE, Device, DeviceError
 from automation_runner.triggers import Handler, RegistrationError, Subscription
 
 MAX_MEMBERS = 50
@@ -19,6 +20,13 @@ def _level(value: str, what: str) -> str:
     if not value or any(c in value for c in "/+#\0"):
         raise ValueError(f"{what} must be one topic level: {value!r}")
     return value
+
+
+def _send(device: Device, key: str, payload: Any) -> tuple[str, Any]:
+    """Return the topic and the payload that set `key` of the device."""
+    if device.bridge == ZIGBEE:
+        return f"{ZIGBEE}/{device.id}/set", {key: payload}
+    return f"{device.bridge}/{device.id}/{key}/set", payload
 
 
 class DeviceRef:
@@ -47,13 +55,21 @@ class DeviceRef:
         return triggers.current.resolver.resolve(self.name, self.area)
 
     def topic(self, key: str, suffix: str = "set") -> str:
-        """Return `<base>/<id>/<key>/<suffix>` for the device."""
+        """Return `<base>/<id>/<key>/<suffix>`; a Zigbee device has `<base>/<id>/<suffix>`."""
         device = self.resolve()
-        return f"{device.bridge}/{device.id}/{_level(key, 'key')}/{_level(suffix, 'suffix')}"
+        _level(key, "key")
+        _level(suffix, "suffix")
+        if device.bridge == ZIGBEE:
+            return f"{ZIGBEE}/{device.id}/{suffix}"
+        return f"{device.bridge}/{device.id}/{key}/{suffix}"
 
     async def publish(self, key: str, payload: Any) -> bool:
-        """Send `payload` to the `set` topic of `key` with `mqtt.publish`."""
-        return await mqtt.publish(self.topic(key), payload)
+        """Send `payload` to the `set` topic of `key` with `mqtt.publish`.
+
+        A Zigbee device gets the JSON object `{key: payload}` on `<base>/<id>/set`.
+        """
+        _level(key, "key")
+        return await mqtt.publish(*_send(self.resolve(), key, payload))
 
 
 def ref(name: str, area: str | None = None) -> DeviceRef:
@@ -125,7 +141,15 @@ class DeviceGroup:
         """Return the member that `topic` addresses, or None."""
         parts = topic.split("/")
         return next(
-            (d for d in self.devices() if parts[:2] == [d.bridge, d.id]),
+            (
+                d
+                for d in self.devices()
+                if (
+                    topic == f"{ZIGBEE}/{d.name}"
+                    if d.bridge == ZIGBEE
+                    else parts[:2] == [d.bridge, d.id]
+                )
+            ),
             None,
         )
 
@@ -149,7 +173,7 @@ class DeviceGroup:
         failed: list[Device] = []
         for device in members:
             try:
-                if not await mqtt.publish(f"{device.bridge}/{device.id}/{key}/set", payload):
+                if not await mqtt.publish(*_send(device, key, payload)):
                     refused.append(device)
             except PublishError:
                 failed.append(device)
@@ -187,6 +211,17 @@ def select(
     return DeviceGroup(area, floor, label, bridge)
 
 
+def _zigbee_filter(declared: tuple[str, ...]) -> str | None:
+    for wanted in (f"{ZIGBEE}/#", f"{ZIGBEE}/+"):
+        if any(topics.covers(granted, wanted) for granted in declared):
+            return wanted
+    return None
+
+
+def _same_value(left: Any, right: Any) -> bool:
+    return json.dumps(left, sort_keys=True) == json.dumps(right, sort_keys=True)
+
+
 def on(
     target: DeviceRef | DeviceGroup, key: str, suffix: str = "state"
 ) -> Callable[[Handler], Handler]:
@@ -195,6 +230,10 @@ def on(
     The filter `<base>/+/<key>/<suffix>` must be inside a declared subscribe filter.
     When the ref does not resolve, the runtime logs an error and skips the message.
     For a group, the handler runs when the device of the topic is a member.
+
+    A Zigbee device has one state topic, `zigbee2mqtt/<friendly_name>`, with a JSON object.
+    The handler gets the value of `key` as `payload` and the whole message as `raw`. It runs when
+    the value differs from the last one seen for the device, or on each message for `action`.
     """
     declared = triggers.current.declared
     if declared is None:
@@ -204,18 +243,33 @@ def on(
         _level(suffix, "suffix")
     except ValueError as error:
         raise RegistrationError(str(error)) from error
-    bases = (target.bridge,) if target.bridge else BRIDGES
+    bases: tuple[str, ...] = (target.bridge,) if target.bridge else BRIDGES
+    if ZIGBEE in bases and suffix != "state":
+        if target.bridge == ZIGBEE:
+            raise RegistrationError("a Zigbee2MQTT device has only the suffix 'state'")
+        bases = tuple(base for base in bases if base != ZIGBEE)
     filters = [
         f"{base}/+/{key}/{suffix}"
         for base in bases
-        if any(topics.covers(granted, f"{base}/+/{key}/{suffix}") for granted in declared)
+        if base != ZIGBEE
+        and any(topics.covers(granted, f"{base}/+/{key}/{suffix}") for granted in declared)
     ]
-    if not filters:
-        wanted = " or ".join(f"{base}/+/{key}/{suffix}" for base in bases)
+    zigbee = _zigbee_filter(declared) if ZIGBEE in bases else None
+    if zigbee == f"{ZIGBEE}/+":
+        logger.warning(
+            "the filter %s does not match a Zigbee2MQTT name with a '/'; declare %s/#",
+            zigbee,
+            ZIGBEE,
+        )
+    if not filters and zigbee is None:
+        wanted = " or ".join(
+            f"{ZIGBEE}/#" if base == ZIGBEE else f"{base}/+/{key}/{suffix}" for base in bases
+        )
         raise RegistrationError(f"filter {wanted} is not in connections.mqtt.subscribe")
 
     def register(handler: Handler) -> Handler:
         triggers.check_handler(handler)
+        last: dict[str, Any] = {}
 
         @functools.wraps(handler)
         async def run(event: mqtt.Message) -> object:
@@ -230,8 +284,41 @@ def on(
                 return None
             return await handler(event) if matched else None
 
+        @functools.wraps(handler)
+        async def run_zigbee(event: mqtt.Message) -> object:
+            if event.topic.startswith(f"{ZIGBEE}/bridge/"):
+                return None
+            try:
+                if isinstance(target, DeviceGroup):
+                    device = target.member(event.topic)
+                else:
+                    device = target.resolve()
+            except (DeviceError, ValueError) as error:
+                logger.error("skipped a message: %r does not resolve: %s", target, error)
+                return None
+            if (
+                device is None
+                or device.bridge != ZIGBEE
+                or event.topic != f"{ZIGBEE}/{device.name}"
+            ):
+                return None
+            message = event.payload
+            if not isinstance(message, dict) or key not in message:
+                return None
+            value = message[key]
+            if key == "action":
+                if value in ("", None):
+                    return None
+            else:
+                if device.id in last and _same_value(last[device.id], value):
+                    return None
+                last[device.id] = value
+            return await handler(mqtt.Message(event.topic, value, event.raw, event.retained))
+
         for topic_filter in filters:
             triggers.current.subscriptions.append(Subscription(topic_filter, run))
+        if zigbee is not None:
+            triggers.current.subscriptions.append(Subscription(zigbee, run_zigbee))
         triggers.current.device_refs.append(target)
         return handler
 
