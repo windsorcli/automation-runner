@@ -16,6 +16,12 @@ on:
 permissions:
   contents: read
 
+# A newer pull_request run cancels an older one. On-demand runs get their own
+# group, and synchronize runs (thread resolution only) never cancel a review.
+concurrency:
+  group: claude-review-${{ github.event_name == 'pull_request' && format('{0}-{1}', github.event.pull_request.number, github.event.action == 'synchronize' && 'sync' || 'review') || github.run_id }}
+  cancel-in-progress: true
+
 # The review step only READS the diff and WRITES two files:
 #   /tmp/summary-block.md      — sticky summary body (required)
 #   /tmp/review-comments.json  — inline findings, JSON array (optional)
@@ -44,12 +50,26 @@ jobs:
       github.event.pull_request.user.type != 'Bot' &&
       !contains(github.event.pull_request.labels.*.name, 'dependencies') &&
       !github.event.pull_request.draft
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       pr_number: ${{ github.event.pull_request.number }}
-      head_sha: ${{ github.event.pull_request.head.sha }}
+      head_sha: ${{ steps.head.outputs.sha }}
     steps:
+      # The event payload can carry the previous head when ready_for_review
+      # fires right after a push, so review the live head instead.
+      - name: Resolve live PR head
+        id: head
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          echo "sha=$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER" --jq .head.sha)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ steps.head.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Fetch base ref
@@ -58,7 +78,7 @@ jobs:
         continue-on-error: true
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_HEAD_SHA: ${{ steps.head.outputs.sha }}
           BASE_REF: ${{ github.base_ref }}
           GH_REPO: ${{ github.repository }}
         with:
